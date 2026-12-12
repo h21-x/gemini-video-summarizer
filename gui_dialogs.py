@@ -142,7 +142,7 @@ class KeysWindow(tk.Toplevel):
         key = self.keys[sel[0]]
         if key in keystore.env_keys():
             messagebox.showinfo("API key", "This key is an environment setting of your system, so it has to be removed there.\n"
-                                           ("Search Windows for \"environment variables\"." if WINDOWS else "Look in your shell profile."), parent=self)
+                                           + ("Search Windows for \"environment variables\"." if WINDOWS else "Look in your shell profile."), parent=self)
             return
         if messagebox.askyesno("API key", f"Remove the key ending {key[-4:]}?", parent=self):
             keystore.remove_key(key)
