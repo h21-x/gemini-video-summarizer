@@ -566,6 +566,25 @@ def selftest():
     sys.exit(0 if ok else 1)
 
 
+def sharp_window_icons(window, ico):
+    """Give Windows the icon drawn for the size the taskbar shows. Tk only passes 32 px,
+    which the taskbar shrinks to 24 px and blurs."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.HANDLE]
+    window.update_idletasks()
+    hwnd = int(window.wm_frame(), 16)
+    scale = window.winfo_fpixels("1i") / 96
+    for which, size in ((0, 16), (1, 24)):  # ICON_SMALL: title bar, ICON_BIG: taskbar
+        px = round(size * scale)
+        icon = user32.LoadImageW(None, str(ico), 1, px, px, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+        if icon:
+            user32.SendMessageW(hwnd, 0x80, which, icon)  # WM_SETICON
+
+
 def main():
     os.chdir(APP_DIR)  # summaries of links are saved here, wherever the shortcut was started from
     if os.name == "nt":  # own taskbar button and icon, not Python's
@@ -574,6 +593,7 @@ def main():
     app = App()
     if os.name == "nt":
         app.iconbitmap(default=str(RES_DIR / "assets" / "app.ico"))  # also used by the other windows
+        sharp_window_icons(app, RES_DIR / "assets" / "app.ico")
     else:
         app.icon_image = tk.PhotoImage(file=str(RES_DIR / "assets" / "app.png"))
         app.iconphoto(True, app.icon_image)
