@@ -1,0 +1,46 @@
+name: build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["**.py", "templates/**", "requirements.txt", ".github/workflows/build.yml"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: Tests
+        run: python -X utf8 -m unittest discover tests
+      - name: Build
+        run: python build.py
+      - name: The packaged app starts and opens its window
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) "release/dist/Gemini Video Summarizer/Gemini Video Summarizer.exe" --selftest && r=0 || r=$?
+                     out="release/dist/Gemini Video Summarizer/selftest.txt" ;;
+            macOS)   "release/dist/Gemini Video Summarizer.app/Contents/MacOS/Gemini Video Summarizer" --selftest && r=0 || r=$?
+                     out="$HOME/GeminiVideoSummarizer/selftest.txt" ;;
+            Linux)   xvfb-run -a "release/dist/Gemini Video Summarizer/Gemini Video Summarizer" --selftest && r=0 || r=$?
+                     out="$HOME/GeminiVideoSummarizer/selftest.txt" ;;
+          esac
+          cat "$out"
+          exit $r
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            release/*.zip
+            release/*.tar.gz

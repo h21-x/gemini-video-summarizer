@@ -10,8 +10,9 @@ from pathlib import Path
 
 try:
     import msvcrt
-except ImportError:  # non-Windows dev environment
+except ImportError:  # macOS and Linux
     msvcrt = None
+    import fcntl
 
 NEWEST_DIR = "_Newest first"
 _STAMP = re.compile(r"_(\d{8}_\d{6})$")
@@ -22,7 +23,7 @@ _VIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{4} - .+\.md$")
 
 class RunLock:
     """Marks a batch as running, so another window or console never has its downloads deleted under it.
-    The lock is released by Windows even if the program crashes."""
+    The system releases the lock even if the program crashes."""
 
     def __init__(self, cache_dir: Path):
         folder = cache_dir / "running"
@@ -37,6 +38,8 @@ class RunLock:
         if msvcrt:
             self.handle.seek(0)
             msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return self
 
     def __exit__(self, *exc):
@@ -51,7 +54,10 @@ def _others_running(cache_dir: Path) -> bool:
     busy = False
     for path in (cache_dir / "running").glob("*.lock"):
         try:
-            path.unlink()  # fails on Windows while the owning program holds it open
+            if not msvcrt:  # here a locked file can still be deleted, so ask for the lock first
+                with open(path, "r+") as handle:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            path.unlink()  # on Windows this fails while the owning program holds the file open
         except OSError:
             busy = True
     return busy

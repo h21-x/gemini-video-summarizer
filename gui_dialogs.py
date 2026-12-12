@@ -12,7 +12,7 @@ import gemini_video_summarizer_v2 as gvs
 import housekeeping
 import keystore
 import themes
-from appdir import APP_DIR
+from appdir import APP_DIR, MONO, WINDOWS, open_path, reveal
 
 KEYS_URL = "https://aistudio.google.com/apikey"
 KEY_GUIDE = """How to get a key (one for each project)
@@ -83,7 +83,7 @@ class KeysWindow(tk.Toplevel):
         frm.pack(fill="both", expand=True)
 
         tk.Label(frm, text="Your keys:").pack(anchor="w")
-        self.listbox = tk.Listbox(frm, height=9, font=("Consolas", 9))
+        self.listbox = tk.Listbox(frm, height=9, font=(MONO, 9))
         self.listbox.pack(fill="both", expand=True, pady=(2, 8))
 
         tk.Label(frm, text="Add a key:").pack(anchor="w")
@@ -95,7 +95,7 @@ class KeysWindow(tk.Toplevel):
         self.show_var = tk.BooleanVar()
         tk.Checkbutton(row, text="Show", variable=self.show_var,
                        command=lambda: self.entry.config(show="" if self.show_var.get() else "•")).pack(side="left", padx=(6, 0))
-        button(row, "Add", self.add, "Saves the key on this PC, encrypted for your Windows account.")
+        button(row, "Add", self.add, "Saves the key on this computer, for your user account only.")
 
         guide = tk.Label(frm, text="How do I get a key?  (hover here)", fg="#0000cc", cursor="question_arrow",
                          font=("TkDefaultFont", 9, "underline"))
@@ -121,7 +121,7 @@ class KeysWindow(tk.Toplevel):
             ledger = gvs.UsageLedger(self.cache_dir / "usage_ledger.json")
             ledger.set_keys(self.keys)
         for i, key in enumerate(self.keys):
-            where = "added here" if key in saved and key not in keystore.env_keys() else "Windows setting"
+            where = "added here" if key in saved and key not in keystore.env_keys() else "system setting"
             state = self.results.get(key) or ("Rejected by Google" if ledger.is_key_dead(i) else "")
             self.listbox.insert("end", f"{i + 1:>2}. {keystore.mask(key)}   {where:<16} {state}")
         if not self.keys:
@@ -141,8 +141,8 @@ class KeysWindow(tk.Toplevel):
             return
         key = self.keys[sel[0]]
         if key in keystore.env_keys():
-            messagebox.showinfo("API key", "This key is a Windows environment setting, so it has to be removed there.\n"
-                                           "Search Windows for \"environment variables\".", parent=self)
+            messagebox.showinfo("API key", "This key is an environment setting of your system, so it has to be removed there.\n"
+                                           ("Search Windows for \"environment variables\"." if WINDOWS else "Look in your shell profile."), parent=self)
             return
         if messagebox.askyesno("API key", f"Remove the key ending {key[-4:]}?", parent=self):
             keystore.remove_key(key)
@@ -276,12 +276,12 @@ class LibraryWindow(tk.Toplevel):
     def open_file(self):
         row = self.selected()
         if row:
-            os.startfile(str(row["path"]))
+            open_path(row["path"])
 
     def show_in_folder(self):
         row = self.selected()
         if row:
-            subprocess.Popen(["explorer", "/select,", str(row["path"])])
+            reveal(row["path"])
 
     def copy_link(self):
         row = self.selected()
@@ -295,4 +295,4 @@ class LibraryWindow(tk.Toplevel):
         if not housekeeping.refresh_newest_view(root):
             messagebox.showinfo("Newest first", "There are no summaries yet.", parent=self)
             return
-        os.startfile(str(root / housekeeping.NEWEST_DIR))
+        open_path(root / housekeeping.NEWEST_DIR)

@@ -22,7 +22,7 @@ import gemini_video_summarizer_v2 as gvs
 import prompting
 import themes
 from links import split_sources
-from appdir import APP_DIR
+from appdir import APP_DIR, RES_DIR, MAC, MONO, open_path, reveal
 from gui_dialogs import KeysWindow, LibraryWindow, Tooltip, button
 
 
@@ -94,7 +94,7 @@ class App(tk.Tk):
         tk.Label(frm, text="Queue:").pack(anchor="w", pady=(6, 0))
         q_row = tk.Frame(frm)
         q_row.pack(fill="both", expand=False)
-        self.queue_list = tk.Listbox(q_row, height=10, font=("Consolas", 9), selectmode="extended")
+        self.queue_list = tk.Listbox(q_row, height=10, font=(MONO, 9), selectmode="extended")
         self.queue_list.pack(side="left", fill="both", expand=True)
         qsb = tk.Scrollbar(q_row, command=self.queue_list.yview)
         qsb.pack(side="left", fill="y")
@@ -104,6 +104,9 @@ class App(tk.Tk):
         # source link(s) to the clipboard instead.
         self.queue_list.bind("<Control-c>", lambda _e: self.copy_selected_sources())
         self.queue_list.bind("<Button-3>", self._show_queue_context_menu)
+        if MAC:  # right-click is button 2 there, and copy is Command-C
+            self.queue_list.bind("<Button-2>", self._show_queue_context_menu)
+            self.queue_list.bind("<Command-c>", lambda _e: self.copy_selected_sources())
         self._queue_menu = tk.Menu(self, tearoff=0)
         self._queue_menu.add_command(label="Copy link(s)", command=self.copy_selected_sources)
 
@@ -128,7 +131,7 @@ class App(tk.Tk):
         picker.config(width=8)
         picker.pack(side="right")
         tk.Label(tools, text="Colours:").pack(side="right", padx=(0, 4))
-        Tooltip(picker, "Soft is easier on the eyes. Classic is the old light look. Dark matches Windows dark mode.")
+        Tooltip(picker, "Soft is easier on the eyes. Classic is the old light look. Dark suits a dark desktop.")
 
         tk.Label(
             frm,
@@ -529,35 +532,38 @@ class App(tk.Tk):
             path = Path(target)
             if path.is_file():
                 # Opens the folder with the summary file highlighted.
-                subprocess.Popen(["explorer", "/select,", str(path)])
+                reveal(path)
             else:
-                os.startfile(str(path.parent))
+                open_path(path.parent)
         except Exception as e:
             messagebox.showerror("Error", str(e))
 
 
 def selftest():
-    """"--selftest": checks that everything the app needs is inside the package, and writes selftest.txt."""
-    lines = []
+    """"--selftest": checks that the package has everything it needs, writes selftest.txt, exits 1 if it does not."""
+    lines, ok = [], False
     try:
-        lines.append(f"templates: {len(prompting.load_templates())}")
-        lines.append(f"link lookup: {gvs.url_metadata('https://www.youtube.com/watch?v=jNQXAC9IVRw')[1]}")
-        keys = gvs.discover_api_keys()
-        for key in keys:
-            try:
-                client = gvs.genai.Client(api_key=key)
-                next(iter(client.models.list()))
-                lines.append(f"google: reachable ({len(keys)} keys)")
-                break
-            except Exception as e:
-                lines.append(f"google: {type(e).__name__}")
+        count = len(prompting.load_templates())
+        lines.append(f"templates: {count}")
         app = App()
         app.update()
         app.destroy()
         lines.append("window: opens")
+        ok = count > 1
     except Exception as e:
         lines.append(f"FAILED {type(e).__name__}: {e}")
+    # the two checks below need the internet (and a key), so they only report
+    try:
+        lines.append(f"link lookup: {gvs.url_metadata('https://www.youtube.com/watch?v=jNQXAC9IVRw')[1]}")
+        keys = gvs.discover_api_keys()
+        if keys:
+            client = gvs.genai.Client(api_key=keys[0])
+            next(iter(client.models.list()))
+            lines.append(f"google: reachable ({len(keys)} keys)")
+    except Exception as e:
+        lines.append(f"online check: {type(e).__name__}")
     (APP_DIR / "selftest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sys.exit(0 if ok else 1)
 
 
 def main():
@@ -566,9 +572,11 @@ def main():
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("H21x.GeminiVideoSummarizer")
     app = App()
-    icon = APP_DIR / "assets" / "app.ico"
-    if icon.is_file() and os.name == "nt":
-        app.iconbitmap(default=str(icon))  # also used by the other windows
+    if os.name == "nt":
+        app.iconbitmap(default=str(RES_DIR / "assets" / "app.ico"))  # also used by the other windows
+    else:
+        app.icon_image = tk.PhotoImage(file=str(RES_DIR / "assets" / "app.png"))
+        app.iconphoto(True, app.icon_image)
     ttk.Style(app).theme_use("classic")
     app.mainloop()
 

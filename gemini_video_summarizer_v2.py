@@ -12,7 +12,7 @@ except Exception:
 from google import genai
 from google.genai import types
 
-from appdir import APP_DIR
+from appdir import APP_DIR, data_home
 import housekeeping
 import keystore
 import prompting
@@ -125,7 +125,7 @@ MAX_LIMIT_WAIT_SEC = 65
 # Every subject has a playbook file in templates/; its name is the category.
 CATEGORIES = prompting.category_names()
 
-DEFAULT_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GeminiVideoSummarizer"
+DEFAULT_CACHE_DIR = data_home()
 
 # Guards concurrent writes to library.jsonl, history_log.jsonl and
 # usage_ledger.json -- only matters once the GUI's parallel workers (see

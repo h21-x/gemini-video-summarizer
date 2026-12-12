@@ -3,7 +3,7 @@ import json
 import tkinter as tk
 from tkinter import ttk
 
-from appdir import APP_DIR
+from appdir import APP_DIR, MAC
 
 #            window      text boxes  text       buttons pressed/selected
 THEMES = {
@@ -48,6 +48,8 @@ def apply(window, name: str = None):
             muted = str(w.cget("text")).startswith("Tip:")
             colour = ("#8ab4ff" if name_is_dark else "#0000cc") if link else ("#b0b0b0" if name_is_dark else "#444444") if muted else fg
             w.configure(bg=bg, fg=colour)
+        elif kind in ("Button", "Menubutton") and MAC:
+            w.configure(highlightbackground=bg)  # macOS draws its own buttons and ignores custom colours
         elif kind in ("Button", "Menubutton"):
             w.configure(bg=btn, fg=fg, activebackground=btn, activeforeground=fg, highlightbackground=bg)
         elif kind == "Checkbutton":

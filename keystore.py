@@ -1,15 +1,17 @@
 """API keys added from the GUI.
 
-Saved outside the program folder, encrypted with Windows DPAPI (only this Windows account on this PC can read them).
+Saved outside the program folder. On Windows they are encrypted with DPAPI (only this account on this PC can read
+them). On macOS and Linux they are in a file only your user account can open; it is scrambled, not encrypted.
 Keys set as GEMINI_API_KEY / GEMINI_API_KEY_<n> environment variables keep working as before.
 """
 import base64
 import ctypes
 import json
 import os
-from pathlib import Path
 
-STORE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GeminiVideoSummarizer" / "api_keys.json"
+from appdir import WINDOWS, data_home
+
+STORE = data_home() / "api_keys.json"
 
 
 class _Blob(ctypes.Structure):
@@ -17,6 +19,8 @@ class _Blob(ctypes.Structure):
 
 
 def _dpapi(data: bytes, protect: bool) -> bytes:
+    if not WINDOWS:
+        return data  # base64 below, plus owner-only file permissions
     buf = ctypes.create_string_buffer(data, len(data))
     src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
     out = _Blob()
@@ -48,6 +52,8 @@ def _write(keys):
     STORE.parent.mkdir(parents=True, exist_ok=True)
     blobs = [base64.b64encode(_dpapi(k.encode("utf-8"), True)).decode("ascii") for k in keys]
     tmp = STORE.with_suffix(".tmp")
+    tmp.write_text("", encoding="utf-8")
+    os.chmod(tmp, 0o600)  # before the keys go in
     tmp.write_text(json.dumps(blobs), encoding="utf-8")
     os.replace(tmp, STORE)
 

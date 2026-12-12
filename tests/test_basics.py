@@ -184,13 +184,11 @@ class Files(unittest.TestCase):
         video.parent.mkdir()
         video.write_bytes(b"x" * 10)
         with housekeeping.RunLock(self.root):
-            if os.name == "nt":
-                self.assertEqual(housekeeping.cleanup_temp(self.root, self.root), (0, 0))
+            self.assertEqual(housekeeping.cleanup_temp(self.root, self.root), (0, 0))
         self.assertEqual(housekeeping.cleanup_temp(self.root, self.root), (1, 10))
         self.assertFalse(video.exists())
 
-    @unittest.skipUnless(os.name == "nt", "Windows encryption")
-    def test_keys_encrypted(self):
+    def test_keys_stored(self):
         real, keystore.STORE = keystore.STORE, self.root / "keys.json"
         try:
             key = "test-key-" + "a" * 30
