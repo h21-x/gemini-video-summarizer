@@ -3,8 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gemini Video Summarizer for Windows</title>
-<meta name="description" content="A small Windows app that turns videos into written summaries with your own Google AI key.">
+<title>Gemini Video Summarizer: free YouTube and video summary app for Windows, Mac, Linux</title>
+<meta name="description" content="Free, open-source app that turns YouTube, Instagram and local videos into written summaries, using your own Google Gemini API key. For Windows, macOS and Linux.">
+<link rel="canonical" href="https://h21-x.github.io/gemini-video-summarizer/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Gemini Video Summarizer: free YouTube and video summary app for Windows, Mac, Linux">
+<meta property="og:description" content="Free, open-source app that turns YouTube, Instagram and local videos into written summaries, using your own Google Gemini API key. For Windows, macOS and Linux.">
+<meta property="og:url" content="https://h21-x.github.io/gemini-video-summarizer/">
+<meta property="og:image" content="https://h21-x.github.io/gemini-video-summarizer/soft.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Gemini Video Summarizer", "description": "Free, open-source app that turns YouTube, Instagram and local videos into written summaries, using your own Google Gemini API key. For Windows, macOS and Linux.", "url": "https://h21-x.github.io/gemini-video-summarizer/", "downloadUrl": "https://github.com/h21-x/gemini-video-summarizer/releases/latest", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10, Windows 11, macOS, Linux", "screenshot": "https://h21-x.github.io/gemini-video-summarizer/soft.png", "license": "https://opensource.org/license/mit", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@type": "Person", "name": "H21x", "url": "https://h21-x.github.io/"}}</script>
 <link rel="icon" href="icon.png">
 <style>
  body{margin:0;background:#3a6e6e;font:15px/1.55 Tahoma,"Segoe UI",sans-serif;color:#111;padding:20px 12px}
@@ -23,20 +31,25 @@
 <body><main>
 <div class="bar">Gemini Video Summarizer</div>
 <div class="in">
-<h1><img src="icon.png" alt="">Videos in, written notes out</h1>
-<p>A small Windows app. Paste links (YouTube, Instagram and more) or pick video files. It writes a summary for each one,
+<h1><img src="icon.png" alt="">Video summarizer: videos in, written notes out</h1>
+<p>A free, open-source app for Windows, macOS and Linux. Paste links (YouTube, Instagram and more) or pick video files. It writes a summary for each one,
 using your own free Google AI key.</p>
-<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-portable.zip">Download (36 MB, no Python needed)</a>
-<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-setup.zip">Small setup (uses Python)</a>
-<p><small>Windows 10 or 11. <a href="https://github.com/h21-x/gemini-video-summarizer">Source code</a> · <a href="https://github.com/h21-x/gemini-video-summarizer/releases">All versions</a> · Free and open source, <a href="https://github.com/h21-x/gemini-video-summarizer/blob/main/LICENSE">MIT licence</a></small></p>
+<p><a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-portable.zip">Windows (no Python needed)</a>
+<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-macos-apple-silicon.zip">Mac, Apple chip</a>
+<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-macos-intel.zip">Mac, Intel</a>
+<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-linux.tar.gz">Linux</a></p>
+<p><small><a href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-setup.zip">Small Windows setup (uses Python)</a> · <a href="https://github.com/h21-x/gemini-video-summarizer">Source code</a> · <a href="https://github.com/h21-x/gemini-video-summarizer/releases">All versions</a> · Free, <a href="https://github.com/h21-x/gemini-video-summarizer/blob/main/LICENSE">MIT licence</a> · <a href="https://h21-x.github.io/">More from H21x</a></small></p>
 <img class="shot" src="soft.png" alt="The app window with four videos in the queue">
 <h2>Start in three steps</h2>
 <ol>
-<li>Unzip the download anywhere and double-click <b>Gemini Video Summarizer.exe</b>. If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>. The warning appears because the program is not signed.</li>
+<li>Unpack the download and open the app.
+ <ul><li><b>Windows:</b> run <b>Gemini Video Summarizer.exe</b>. If warned: <b>More info</b>, then <b>Run anyway</b>.</li>
+ <li><b>Mac:</b> open the app. If blocked: <b>System Settings</b> &gt; <b>Privacy &amp; Security</b> &gt; <b>Open Anyway</b>.</li>
+ <li><b>Linux:</b> run <b>Gemini Video Summarizer</b>. <code>make-shortcut.sh</code> adds it to your menu.</li></ul></li>
 <li>Click <b>API keys...</b> and add your key.</li>
 <li>Paste a link and click <b>Start Queue</b>.</li>
 </ol>
-<p>With the small setup, double-click <b>Install.bat</b> instead. It needs the internet once.</p>
+<p><small>The warnings appear because the programs are not signed. The Mac and Linux versions are new and tested automatically only.</small></p>
 <h2>What it does</h2>
 <ul>
 <li>Works out the subject (trading, cooking, engineering, film and more) and shapes the summary to suit it.</li>
@@ -61,8 +74,8 @@ Keep your key private. Anyone who has it can use your limit.</pre>
 <h2>Good to know</h2>
 <ul>
 <li>Your videos are sent to Google's Gemini service under your own key. Google's terms apply, including the free-tier ones on how it may use what you send.</li>
-<li>Your key stays on your PC, encrypted for your Windows account.</li>
-<li>Free keys have daily limits. Very long videos may also need ffmpeg: <code>winget install ffmpeg</code></li>
+<li>Your key stays on your computer. Windows encrypts it; on Mac and Linux it is in a file only your account can open.</li>
+<li>Free keys have daily limits. Very long videos may also need ffmpeg: <code>winget install ffmpeg</code>, <code>brew install ffmpeg</code> or <code>sudo apt install ffmpeg</code></li>
 <li>Only summarise videos you are allowed to use. Summaries can be wrong, so check anything important.</li>
 </ul>
 </div></main></body></html>
