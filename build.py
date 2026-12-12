@@ -39,7 +39,7 @@ def main():
     tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True, text=True).stdout.split("\0")
     zip_tree(RELEASE / "GeminiVideoSummarizer-setup.zip",
              [(ROOT / f, Path(NAME) / f) for f in tracked
-              if f and not f.startswith(("tests/", "CHECKPOINT", "build.py", "migrate_", ".git"))])
+              if f and not f.startswith(("tests/", "docs/", "CHECKPOINT", "build.py", "migrate_", ".git"))])
 
 
 if __name__ == "__main__":

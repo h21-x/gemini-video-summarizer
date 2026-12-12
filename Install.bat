@@ -15,7 +15,7 @@ if not defined PY (
 echo Setting up. This needs the internet and takes a minute or two...
 %PY% -m venv .venv || goto failed
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || goto failed
-call "Make shortcuts.bat" quiet
+call "%~dp0Make shortcuts.bat" quiet
 where ffmpeg >nul 2>nul || echo Optional, only for videos over 3 hours: winget install ffmpeg
 echo.
 echo Done. Open "Gemini Video Summarizer" from your Desktop, then click "API keys..." to add your key.

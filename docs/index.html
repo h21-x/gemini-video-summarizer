@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Video Summarizer for Windows</title>
+<meta name="description" content="A small Windows app that turns videos into written summaries with your own Google AI key.">
+<link rel="icon" href="icon.png">
+<style>
+ body{margin:0;background:#3a6e6e;font:15px/1.55 Tahoma,"Segoe UI",sans-serif;color:#111;padding:20px 12px}
+ main{max-width:820px;margin:auto;background:#d4d0c8;border:2px solid;border-color:#fff #404040 #404040 #fff;padding:3px}
+ .bar{background:linear-gradient(90deg,#0a246a,#4a7ac8);color:#fff;font-weight:bold;padding:4px 8px}
+ .in{padding:8px 20px 20px} h1{font-size:26px;margin:14px 0 4px} h2{font-size:18px;margin:26px 0 8px}
+ h1 img{width:40px;height:40px;vertical-align:-9px;margin-right:10px}
+ .btn{display:inline-block;background:#d4d0c8;color:#000;text-decoration:none;font-weight:bold;padding:9px 16px;margin:6px 8px 0 0;
+   border:2px solid;border-color:#fff #404040 #404040 #fff}
+ .btn:active{border-color:#404040 #fff #fff #404040}
+ img.shot{width:100%;height:auto;border:2px solid;border-color:#404040 #fff #fff #404040}
+ pre{white-space:pre-wrap;background:#ece9e0;border:2px solid;border-color:#404040 #fff #fff #404040;padding:10px;font:14px/1.5 Consolas,monospace}
+ small{color:#444}
+</style>
+</head>
+<body><main>
+<div class="bar">Gemini Video Summarizer</div>
+<div class="in">
+<h1><img src="icon.png" alt="">Videos in, written notes out</h1>
+<p>A small Windows app. Paste links (YouTube, Instagram and more) or pick video files. It writes a summary for each one,
+using your own free Google AI key.</p>
+<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-portable.zip">Download (36 MB, no Python needed)</a>
+<a class="btn" href="https://github.com/h21-x/gemini-video-summarizer/releases/latest/download/GeminiVideoSummarizer-setup.zip">Small setup (uses Python)</a>
+<p><small>Windows 10 or 11. <a href="https://github.com/h21-x/gemini-video-summarizer">Source code</a> · <a href="https://github.com/h21-x/gemini-video-summarizer/releases">All versions</a></small></p>
+<img class="shot" src="soft.png" alt="The app window with four videos in the queue">
+<h2>Start in three steps</h2>
+<ol>
+<li>Unzip the download anywhere and double-click <b>Gemini Video Summarizer.exe</b>. If Windows warns you, click <b>More info</b>, then <b>Run anyway</b>. The warning appears because the program is not signed.</li>
+<li>Click <b>API keys...</b> and add your key.</li>
+<li>Paste a link and click <b>Start Queue</b>.</li>
+</ol>
+<p>With the small setup, double-click <b>Install.bat</b> instead. It needs the internet once.</p>
+<h2>What it does</h2>
+<ul>
+<li>Works out the subject (trading, cooking, engineering, film and more) and shapes the summary to suit it.</li>
+<li>Lists all your summaries newest first, with search.</li>
+<li>Takes several keys and moves to the next when one reaches its limit.</li>
+<li>Removes tracking bits from links, and deletes downloaded videos when the queue is done.</li>
+<li>Three colour choices: Soft, Classic and Dark.</li>
+</ul>
+<h2>How to get a key</h2>
+<pre>How to get a key (one for each project)
+
+1. Click &quot;Open Google AI Studio&quot; and sign in.
+2. Click &quot;Create API key&quot;.
+3. Pick a project that has no key here yet, or create a new one.
+4. Copy the key, paste it above and click &quot;Add&quot;.
+
+Why separate projects?
+Free limits are counted per project, not per key.
+Two keys from the same project share one limit.
+
+Keep your key private. Anyone who has it can use your limit.</pre>
+<h2>Good to know</h2>
+<ul>
+<li>Your videos are sent to Google's Gemini service under your own key. Google's terms apply, including the free-tier ones on how it may use what you send.</li>
+<li>Your key stays on your PC, encrypted for your Windows account.</li>
+<li>Free keys have daily limits. Very long videos may also need ffmpeg: <code>winget install ffmpeg</code></li>
+<li>Only summarise videos you are allowed to use. Summaries can be wrong, so check anything important.</li>
+</ul>
+</div></main></body></html>
