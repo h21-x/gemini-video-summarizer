@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 NAME = "Gemini Video Summarizer"
 RELEASE, WORK = ROOT / "release", ROOT / "release" / "build"
-SHARED = ["assets", "templates", "config.example.json", "Make shortcuts.bat", "README_V2.txt"]
+SHARED = ["LICENSE", "assets", "templates", "config.example.json", "Make shortcuts.bat", "README_V2.txt"]
 
 
 def zip_tree(target: Path, pairs):

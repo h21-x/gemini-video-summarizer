@@ -9,3 +9,5 @@ A small Windows app that turns videos (links or files) into written summaries, u
 Unzip, run, click **API keys...**, paste a link, click **Start Queue**. Details: [README_V2.txt](README_V2.txt).
 
 Videos are sent to Google's Gemini service under your own key.
+
+Licence: [MIT](LICENSE).
