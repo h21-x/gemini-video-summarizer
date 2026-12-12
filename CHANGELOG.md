@@ -22,7 +22,9 @@ in the `_v2` files and new companions.
   stops after two keys; image/music models are no longer tried; downloads capped at 720p; shorter upload polling;
   command line runs up to 4 videos in parallel by default. Daily quota counted from Google's reset time.
 - The window now uses the cookies_from_browser setting (members-only videos).
-- Keys can be read from an encrypted store (keystore.py); its window is not built yet.
+- Window: subject and extra-instruction boxes, API keys window with hover guide, library (newest first), hover help,
+  colour choice (Soft / Classic / Dark), app icon; links are cleaned as soon as they are pasted.
+- Packaging: portable zip (build.py, PyInstaller) and Install.bat.
 - Fixed: a rate-limit error could force a low-resolution retry; the long-video merge tried the least-proven models
   first; queued file names containing commas were split.
 

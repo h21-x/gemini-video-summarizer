@@ -12,6 +12,7 @@ except Exception:
 from google import genai
 from google.genai import types
 
+from appdir import APP_DIR
 import housekeeping
 import keystore
 import prompting
@@ -2036,7 +2037,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    script_dir = Path(__file__).resolve().parent
+    script_dir = APP_DIR
     config = load_config(script_dir)
     global COOKIES_BROWSER, COOKIES_FILE, TEMPLATE, EXTRA_INSTRUCTIONS
     TEMPLATE, EXTRA_INSTRUCTIONS = args.template, args.instructions

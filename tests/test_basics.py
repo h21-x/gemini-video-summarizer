@@ -27,6 +27,12 @@ class Links(unittest.TestCase):
         ]:
             self.assertEqual(clean_url(raw), want, raw)
 
+    def test_pasted_text(self):
+        from links import split_sources
+        self.assertEqual(split_sources("see https://www.instagram.com/reel/A/?igsh=1 https://youtu.be/B?si=2,", lambda p: False),
+                         ["https://www.instagram.com/reel/A/", "https://youtu.be/B"])
+        self.assertEqual(split_sources("a, b.mp4", lambda p: True), ["a, b.mp4"])
+
     def test_files_untouched(self):
         for path in (r"D:\videos\a, b?.mp4", "clip.mp4"):
             self.assertEqual(clean_url(path), path)

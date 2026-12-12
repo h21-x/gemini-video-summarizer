@@ -14,6 +14,13 @@ SETUP
    (winget install ffmpeg, or from ffmpeg.org). Everything else works
    without it.
 
+INSTALL (pick one)
+- No Python needed: unzip GeminiVideoSummarizer-portable.zip anywhere, double-click "Gemini Video Summarizer.exe".
+  "Make shortcuts.bat" adds Desktop and Start menu shortcuts.
+- Smallest download: unzip GeminiVideoSummarizer-setup.zip and double-click Install.bat (uses Python, needs internet once).
+- Running from the source folder still works: RUN_VIDEO_SUMMARY_GUI.bat.
+Then click "API keys..." and add your key. To update, unzip the new version over the old folder: your summaries stay.
+
 NEW (12 December 2026)
 - Subjects: every summary now follows a playbook chosen from what is in the video (trading, engineering, medicine,
   beauty, film, astrology, sports and more, one file each in templates/). Edit them, or add your own file.
@@ -22,7 +29,7 @@ NEW (12 December 2026)
   put the newest on top. Each channel folder's "Date modified" also matches its newest summary.
 - Tracking parts of links (such as everything after ? on Instagram) are removed.
 - Videos this tool downloads are deleted when a batch or queue finishes. Your own video files are never touched.
-- API keys can also be stored encrypted by the tool (the button for this is coming with the new window design).
+- API keys can also be stored encrypted by the tool with the "API keys..." button.
 - Self-check: python -m unittest discover tests
 
 USE

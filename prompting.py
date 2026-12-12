@@ -6,7 +6,9 @@ from the title alone. A playbook can also be forced from the GUI or with --templ
 """
 from pathlib import Path
 
-TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+from appdir import APP_DIR
+
+TEMPLATE_DIR = APP_DIR / "templates"
 AUTO = "Auto"
 CORE_HEADINGS = ("In short", "Walkthrough", "Takeaways")
 

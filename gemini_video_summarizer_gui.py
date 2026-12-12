@@ -5,7 +5,11 @@ except ImportError:  # non-Windows dev environment; the app itself is Windows-on
     winsound = None
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, scrolledtext, messagebox
+from tkinter import filedialog, scrolledtext, messagebox, ttk
+
+# Without a console (packaged app, pythonw) there is nowhere to print; some libraries crash on that.
+sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")
+sys.stderr = sys.stderr or open(os.devnull, "w", encoding="utf-8")
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -15,6 +19,11 @@ for _stream in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gemini_video_summarizer_v2 as gvs
+import prompting
+import themes
+from links import split_sources
+from appdir import APP_DIR
+from gui_dialogs import KeysWindow, LibraryWindow, Tooltip, button
 
 
 class _LogWriter(io.TextIOBase):
@@ -43,8 +52,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Gemini Video Summarizer")
-        self.geometry("780x640")
-        self.minsize(600, 480)
+        self.geometry("820x700")
+        self.minsize(700, 520)
         self.last_output = None
         self.queue_items = []  # list of dict: id, source, status, force, error, result_path, dup_info
         self.running = False
@@ -59,9 +68,28 @@ class App(tk.Tk):
         entry = tk.Entry(row, textvariable=self.source_var)
         entry.pack(side="left", fill="x", expand=True)
         entry.bind("<Return>", lambda _e: self.add_to_queue())
-        tk.Button(row, text="Browse file(s)...", command=self.browse).pack(side="left", padx=(6, 0))
-        tk.Button(row, text="Browse folder...", command=self.browse_folder).pack(side="left", padx=(6, 0))
-        tk.Button(row, text="Add to Queue", command=self.add_to_queue).pack(side="left", padx=(6, 0))
+        self.entry = entry
+        entry.bind("<<Paste>>", lambda _e: self.after_idle(self._clean_pasted))
+        button(row, "Browse file(s)...", self.browse, "Pick one or more video files from this PC.")
+        button(row, "Browse folder...", self.browse_folder, "Add every video in a folder.")
+        button(row, "Add to Queue", self.add_to_queue, "Adds the links or files above to the list. Enter does the same.")
+        Tooltip(entry, "Paste video links (YouTube, Instagram and others) or file paths.\n"
+                       "Tracking parts of links are removed for you.")
+
+        row = tk.Frame(frm)
+        row.pack(fill="x", pady=(2, 2))
+        tk.Label(row, text="Subject:").pack(side="left")
+        self.subject_var = tk.StringVar(value=prompting.AUTO)
+        subject = tk.OptionMenu(row, self.subject_var, prompting.AUTO, *prompting.category_names())
+        subject.config(width=26, anchor="w")
+        subject.pack(side="left", padx=(6, 0))
+        Tooltip(subject, "Auto: the tool watches the video and picks the right kind of summary.\n"
+                         "Choose a subject only if you want to force it. Applies to the whole queue.")
+        tk.Label(row, text="Extra instructions:").pack(side="left", padx=(12, 0))
+        self.extra_var = tk.StringVar()
+        extra = tk.Entry(row, textvariable=self.extra_var)
+        extra.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        Tooltip(extra, "Optional. For example: focus on the entry rules, or list every product and price.")
 
         tk.Label(frm, text="Queue:").pack(anchor="w", pady=(6, 0))
         q_row = tk.Frame(frm)
@@ -81,15 +109,26 @@ class App(tk.Tk):
 
         q_btn_row = tk.Frame(frm)
         q_btn_row.pack(fill="x", pady=(4, 8))
-        self.start_btn = tk.Button(q_btn_row, text="Start Queue", command=self.start_queue)
-        self.start_btn.pack(side="left")
-        tk.Button(q_btn_row, text="Copy Selected", command=self.copy_selected_sources).pack(side="left", padx=(6, 0))
-        tk.Button(q_btn_row, text="Remove Selected", command=self.remove_selected).pack(side="left", padx=(6, 0))
-        tk.Button(q_btn_row, text="Clear Queue", command=self.clear_queue).pack(side="left", padx=(6, 0))
-        tk.Button(q_btn_row, text="Toggle Force", command=self.toggle_force_selected).pack(side="left", padx=(6, 0))
-        tk.Button(q_btn_row, text="Retry Failed", command=self.retry_failed).pack(side="left", padx=(6, 0))
-        self.open_btn = tk.Button(q_btn_row, text="Open output folder", command=self.open_output, state="disabled")
-        self.open_btn.pack(side="left", padx=(6, 0))
+        self.start_btn = button(q_btn_row, "Start Queue", self.start_queue, "Summarises everything waiting in the list.", padx=0)
+        button(q_btn_row, "Copy Selected", self.copy_selected_sources, "Copies the selected links.")
+        button(q_btn_row, "Remove Selected", self.remove_selected, "Takes the selected rows off the list.")
+        button(q_btn_row, "Clear Queue", self.clear_queue, "Empties the list. Saved summaries are not touched.")
+        button(q_btn_row, "Toggle Force", self.toggle_force_selected, "Summarise the selected video again, even if it was done before.")
+        button(q_btn_row, "Retry Failed", self.retry_failed, "Puts failed rows back in the queue.")
+        self.open_btn = button(q_btn_row, "Open output folder", self.open_output,
+                               "Opens the folder of the selected row, or of the last summary.")
+        self.open_btn.config(state="disabled")
+
+        tools = tk.Frame(frm)
+        tools.pack(fill="x", pady=(0, 6))
+        button(tools, "Library (newest first)...", self.open_library, "All your summaries, newest on top, with search.", padx=0)
+        button(tools, "API keys...", self.open_keys, "Add, test or remove your Google AI keys.")
+        self.theme_var = tk.StringVar(value=themes.current())
+        picker = tk.OptionMenu(tools, self.theme_var, *themes.THEMES, command=self.change_theme)
+        picker.config(width=8)
+        picker.pack(side="right")
+        tk.Label(tools, text="Colours:").pack(side="right", padx=(0, 4))
+        Tooltip(picker, "Soft is easier on the eyes. Classic is the old light look. Dark matches Windows dark mode.")
 
         tk.Label(
             frm,
@@ -100,6 +139,7 @@ class App(tk.Tk):
 
         self.log = scrolledtext.ScrolledText(frm, height=14, state="disabled")
         self.log.pack(fill="both", expand=True)
+        themes.apply(self)
 
     # -- queue management -----------------------------------------------
 
@@ -124,15 +164,16 @@ class App(tk.Tk):
         self._queue_sources(vids)
 
     def _parse_sources(self, raw):
-        sources = []
-        for line in raw.splitlines():
-            line = line.strip().strip('"')
-            if not line:
-                continue
-            # A file name may contain commas, so an existing file is never split.
-            parts = [line] if os.path.isfile(line) else line.split(",")
-            sources += [gvs.clean_url(p) for p in parts if p.strip()]
-        return sources
+        return split_sources(raw, os.path.isfile)
+
+    def _clean_pasted(self):
+        """Right after a paste: strip tracking parts from links while they are still in the box."""
+        text = self.source_var.get()
+        if "://" in text or "www." in text:
+            cleaned = ", ".join(self._parse_sources(text))
+            if cleaned and cleaned != text:
+                self.source_var.set(cleaned)
+                self.entry.icursor("end")
 
     def add_to_queue(self):
         raw = self.source_var.get().strip()
@@ -197,7 +238,7 @@ class App(tk.Tk):
         independent of any session) so the queue warns up front instead of
         silently skipping deep in processing."""
         try:
-            script_dir = Path(__file__).resolve().parent
+            script_dir = APP_DIR
             config = gvs.load_config(script_dir)
             cache_dir = Path(config.get("cache_dir") or gvs.DEFAULT_CACHE_DIR)
             for item in items:
@@ -315,6 +356,24 @@ class App(tk.Tk):
                 item["error"] = None
         self.refresh_queue_listbox()
 
+    def _folders(self):
+        config = gvs.load_config(APP_DIR)
+        out_dir = Path(config["out_dir"]).resolve() if config.get("out_dir") else None
+        return Path(config.get("cache_dir") or gvs.DEFAULT_CACHE_DIR), out_dir
+
+    def change_theme(self, name):
+        themes.save(name)
+        themes.apply(self, name)
+        for window in self.winfo_children():
+            if isinstance(window, tk.Toplevel):
+                themes.apply(window, name)
+
+    def open_library(self):
+        LibraryWindow(self, *self._folders())
+
+    def open_keys(self):
+        KeysWindow(self, self._folders()[0])
+
     def log_line(self, text):
         self.log.configure(state="normal")
         self.log.insert("end", text + "\n")
@@ -342,8 +401,10 @@ class App(tk.Tk):
                                                        "(duplicates need 'Toggle Force' if you want them re-run).")
             return
         if not gvs.discover_api_keys():
-            messagebox.showerror("Missing API key", 'GEMINI_API_KEY is missing. Run: setx GEMINI_API_KEY "YOUR_API_KEY"')
+            messagebox.showinfo("API key needed", "Add your Google AI API key first.")
+            self.open_keys()
             return
+        gvs.TEMPLATE, gvs.EXTRA_INSTRUCTIONS = self.subject_var.get(), self.extra_var.get()
         self.running = True
         self.start_btn.config(state="disabled")
         self.open_btn.config(state="disabled")
@@ -352,7 +413,7 @@ class App(tk.Tk):
 
     def _run_queue(self, items):
         try:
-            script_dir = Path(__file__).resolve().parent
+            script_dir = APP_DIR
             config = gvs.load_config(script_dir)
             cache_dir = Path(config.get("cache_dir") or gvs.DEFAULT_CACHE_DIR)
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -475,5 +536,42 @@ class App(tk.Tk):
             messagebox.showerror("Error", str(e))
 
 
+def selftest():
+    """"--selftest": checks that everything the app needs is inside the package, and writes selftest.txt."""
+    lines = []
+    try:
+        lines.append(f"templates: {len(prompting.load_templates())}")
+        lines.append(f"link lookup: {gvs.url_metadata('https://www.youtube.com/watch?v=jNQXAC9IVRw')[1]}")
+        keys = gvs.discover_api_keys()
+        for key in keys:
+            try:
+                client = gvs.genai.Client(api_key=key)
+                next(iter(client.models.list()))
+                lines.append(f"google: reachable ({len(keys)} keys)")
+                break
+            except Exception as e:
+                lines.append(f"google: {type(e).__name__}")
+        app = App()
+        app.update()
+        app.destroy()
+        lines.append("window: opens")
+    except Exception as e:
+        lines.append(f"FAILED {type(e).__name__}: {e}")
+    (APP_DIR / "selftest.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main():
+    os.chdir(APP_DIR)  # summaries of links are saved here, wherever the shortcut was started from
+    if os.name == "nt":  # own taskbar button and icon, not Python's
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("H21x.GeminiVideoSummarizer")
+    app = App()
+    icon = APP_DIR / "assets" / "app.ico"
+    if icon.is_file() and os.name == "nt":
+        app.iconbitmap(default=str(icon))  # also used by the other windows
+    ttk.Style(app).theme_use("classic")
+    app.mainloop()
+
+
 if __name__ == "__main__":
-    App().mainloop()
+    selftest() if "--selftest" in sys.argv else main()

@@ -21,6 +21,22 @@ def _on(host: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+def split_sources(text: str, is_file) -> list:
+    """Pasted text to a list of clean links and file paths. Handles several links on one line and "look at this: <link>"
+    share text. A line that is an existing file is kept whole, commas and all."""
+    sources = []
+    for line in (text or "").splitlines():
+        line = line.strip().strip('"')
+        if not line:
+            continue
+        if is_file(line):
+            sources.append(line)
+            continue
+        found = re.findall(r"https?://[^\s,]+", line)
+        sources += [clean_url(p) for p in (found or line.split(",")) if p.strip()]
+    return sources
+
+
 def clean_url(source: str) -> str:
     """Returns the link without tracking identifiers. Anything that is not a web link (a file path) is returned as is."""
     s = (source or "").strip()

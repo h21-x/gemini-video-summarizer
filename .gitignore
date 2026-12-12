@@ -11,3 +11,7 @@ wait_and_run.ps1
 __pycache__/
 *.pyc
 *.bak*
+release/
+.venv/
+desktop.ini
+selftest.txt
