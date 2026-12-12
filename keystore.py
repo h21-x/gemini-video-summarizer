@@ -2,7 +2,8 @@
 
 Saved outside the program folder. On Windows they are encrypted with DPAPI (only this account on this PC can read
 them). On macOS and Linux they are in a file only your user account can open; it is scrambled, not encrypted.
-Keys set as GEMINI_API_KEY / GEMINI_API_KEY_<n> environment variables keep working as before.
+Keys set as GEMINI_API_KEY / GEMINI_API_KEY_<n> environment variables keep working as before. On Windows they are
+read from the saved Windows settings each time, so a key removed or changed there is picked up without a restart.
 """
 import base64
 import ctypes
@@ -74,15 +75,45 @@ def remove_key(key: str):
     _write([k for k in saved_keys() if k != key])
 
 
-def env_keys():
+def _windows_env():
+    """Variables as saved in Windows now. A running program's own copy is from the moment it started."""
+    import winreg
+    found = {}
+    for hive, path in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                       (winreg.HKEY_CURRENT_USER, "Environment")):  # the user's own setting wins
+        try:
+            with winreg.OpenKey(hive, path) as key:
+                for i in range(winreg.QueryInfoKey(key)[1]):
+                    name, value, _ = winreg.EnumValue(key, i)
+                    found[name.upper()] = value
+        except OSError:
+            continue
+    return found
+
+
+def _from_terminal() -> bool:
+    return bool(ctypes.windll.kernel32.GetConsoleWindow())
+
+
+def env_items():
+    """(variable name, key) for every GEMINI_API_KEY[_<n>], in number order."""
+    env = {name.upper(): value for name, value in os.environ.items()}
+    if WINDOWS:
+        saved = _windows_env()
+        # Started from a terminal, a variable set just for that window still counts. Started by double-click, only
+        # the saved settings count: anything else is a leftover copy of a key that has since been removed.
+        env = {**saved, **env} if _from_terminal() else saved
     found = []
-    for name, val in os.environ.items():
-        upper = name.upper()
-        if upper == "GEMINI_API_KEY" and val:
-            found.append((1, val))
-        elif upper.startswith("GEMINI_API_KEY_") and upper[15:].isdigit() and val:
-            found.append((int(upper[15:]), val))
-    return [k for _, k in sorted(found, key=lambda t: t[0])]
+    for name, value in env.items():
+        if name == "GEMINI_API_KEY" and value:
+            found.append((1, name, value))
+        elif name.startswith("GEMINI_API_KEY_") and name[15:].isdigit() and value:
+            found.append((int(name[15:]), name, value))
+    return [(name, value) for _, name, value in sorted(found, key=lambda t: t[0])]
+
+
+def env_keys():
+    return [key for _, key in env_items()]
 
 
 def all_keys():

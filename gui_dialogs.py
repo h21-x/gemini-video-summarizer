@@ -72,19 +72,139 @@ def button(parent, text: str, command, tip: str, **pack):
     return b
 
 
+def terminal_commands():
+    """(heading, [command lines]) for setting keys by hand. Lines starting with # are explanations."""
+    name = "GEMINI_API_KEY"
+    return [
+        ("Windows PowerShell", [
+            "# Show the names of the keys that are set",
+            f"Get-ChildItem Env:{name}* | Select-Object -ExpandProperty Name",
+            "# Add or change a key (saved for your account)",
+            f'[Environment]::SetEnvironmentVariable("{name}", "YOUR_KEY", "User")',
+            "# Remove a key",
+            f'[Environment]::SetEnvironmentVariable("{name}", $null, "User")',
+            "# Only for this PowerShell window: set, then remove",
+            f'$env:{name} = "YOUR_KEY"',
+            f"Remove-Item Env:{name}"]),
+        ("Windows Command Prompt (cmd)", [
+            "# Show your saved keys (this prints the keys themselves)",
+            'reg query HKCU\\Environment | findstr GEMINI',
+            "# Add or change a key",
+            f'setx {name} "YOUR_KEY"',
+            "# Remove a key",
+            f"reg delete HKCU\\Environment /v {name} /f",
+            "# Only for this window: set, then remove",
+            f"set {name}=YOUR_KEY",
+            f"set {name}="]),
+        ("macOS Terminal (zsh)", [
+            "# Show the names of the keys that are set",
+            f"env | grep -o '^{name}[^=]*'",
+            "# Add a key, then load it",
+            f"echo 'export {name}=\"YOUR_KEY\"' >> ~/.zshrc && source ~/.zshrc",
+            "# Remove a key",
+            f"sed -i '' '/^export {name}=/d' ~/.zshrc && unset {name}"]),
+        ("Linux (bash)", [
+            "# Show the names of the keys that are set",
+            f"env | grep -o '^{name}[^=]*'",
+            "# Add a key, then load it",
+            f"echo 'export {name}=\"YOUR_KEY\"' >> ~/.bashrc && source ~/.bashrc",
+            "# Remove a key",
+            f"sed -i '/^export {name}=/d' ~/.bashrc && unset {name}"]),
+    ]
+
+
+class CommandsPanel:
+    """Opens while the mouse is on `widget` or on the panel itself. Clicking a command copies it."""
+
+    def __init__(self, widget):
+        self.widget, self.tip = widget, None
+        widget.bind("<Enter>", self.show, add="+")
+
+    def show(self, _event=None):
+        if self.tip:
+            return
+        self.tip = tip = tk.Toplevel(self.widget)
+        tip.wm_overrideredirect(True)
+        tip.attributes("-topmost", True)
+        frame = tk.Frame(tip, bg="#ffffe1", bd=1, relief="solid")
+        frame.pack()
+        note = tk.Label(frame, bg="#ffffe1", fg="#000000", justify="left", anchor="w", padx=8,
+                        text="Click a command to copy it. For more keys use GEMINI_API_KEY_2, _3 and so on.")
+        note.pack(fill="x", pady=(6, 0))
+        lines = sum(len(cmds) + 2 for _, cmds in terminal_commands())
+        text = tk.Text(frame, width=92, height=lines, font=(MONO, 9), bg="#ffffe1", fg="#000000", bd=0, padx=8, pady=4,
+                       cursor="hand2", wrap="none")
+        text.pack()
+        text.tag_configure("head", font=(MONO, 9, "bold"))
+        text.tag_configure("why", foreground="#555555")
+        text.tag_configure("cmd", foreground="#00007a")
+        for heading, cmds in terminal_commands():
+            text.insert("end", heading + "\n", "head")
+            for line in cmds:
+                text.insert("end", "  " + line + "\n", "why" if line.startswith("#") else "cmd")
+            text.insert("end", "\n")
+        text.configure(state="disabled")
+
+        def copy(event):
+            line = text.get(f"@{event.x},{event.y} linestart", f"@{event.x},{event.y} lineend")
+            if "cmd" in text.tag_names(f"@{event.x},{event.y} linestart"):
+                copy_text(tip, line.strip())
+                note.configure(text="Copied: " + line.strip()[:70])
+
+        text.bind("<Button-1>", copy)
+        tip.update_idletasks()
+        w, h = tip.winfo_reqwidth(), tip.winfo_reqheight()
+        x = max(0, min(self.widget.winfo_rootx(), tip.winfo_screenwidth() - w - 8))
+        y = self.widget.winfo_rooty() + self.widget.winfo_height()
+        if y + h > tip.winfo_screenheight() - 48:
+            y = max(0, self.widget.winfo_rooty() - h)
+        tip.wm_geometry(f"+{x}+{y}")
+        self._watch()
+
+    def _watch(self):
+        if not self.tip or not self.tip.winfo_exists():
+            self.tip = None
+            return
+        under = str(self.widget.winfo_containing(*self.widget.winfo_pointerxy()) or "")
+        if under == str(self.widget) or under.startswith(str(self.tip)):
+            self.tip.after(300, self._watch)
+        else:
+            self.tip.destroy()
+            self.tip = None
+
+
+def copy_text(widget, text: str):
+    widget.clipboard_clear()
+    widget.clipboard_append(text)
+    widget.update_idletasks()
+
+
 class KeysWindow(tk.Toplevel):
     def __init__(self, master, cache_dir: Path):
         super().__init__(master)
         self.cache_dir = cache_dir
         self.title("Google AI API keys")
-        self.geometry("560x380")
+        self.geometry("680x410")
         self.transient(master)
         frm = tk.Frame(self, padx=10, pady=10)
         frm.pack(fill="both", expand=True)
 
-        tk.Label(frm, text="Your keys:").pack(anchor="w")
+        tk.Label(frm, text="Your keys:  (point at a key to show or copy it)").pack(anchor="w")
         self.listbox = tk.Listbox(frm, height=9, font=(MONO, 9))
         self.listbox.pack(fill="both", expand=True, pady=(2, 8))
+        self.shown, self.hovered = set(), None  # keys written out in full; the row under the mouse
+        self.actions = tk.Frame(self.listbox)
+        self.show_button = tk.Button(self.actions, text="Show", width=5, bd=1, pady=0, font=("TkDefaultFont", 8),
+                                     command=self.toggle_shown)
+        self.copy_button = tk.Button(self.actions, text="Copy", width=7, bd=1, pady=0, font=("TkDefaultFont", 8),
+                                     command=self.copy_key)
+        self.show_button.pack(side="left")
+        self.copy_button.pack(side="left")
+        self.listbox.bind("<Motion>", self._hover)
+        self.listbox.bind("<Leave>", lambda _e: self.after(80, self._left))
+        self.actions.bind("<Leave>", lambda _e: self.after(80, self._left))
+        self.listbox.bind("<MouseWheel>", lambda _e: self._hide_actions())
+        self.bind("<FocusIn>", self._reload_if_changed)  # keys changed elsewhere show up on return
 
         tk.Label(frm, text="Add a key:").pack(anchor="w")
         row = tk.Frame(frm)
@@ -99,8 +219,12 @@ class KeysWindow(tk.Toplevel):
 
         guide = tk.Label(frm, text="How do I get a key?  (hover here)", fg="#0000cc", cursor="question_arrow",
                          font=("TkDefaultFont", 9, "underline"))
-        guide.pack(anchor="w", pady=(0, 8))
+        guide.pack(anchor="w")
         Tooltip(guide, KEY_GUIDE, delay=100)
+        commands = tk.Label(frm, text="Terminal commands to add, set or remove a key  (hover here)", fg="#0000cc",
+                            cursor="question_arrow", font=("TkDefaultFont", 9, "underline"))
+        commands.pack(anchor="w", pady=(2, 8))
+        CommandsPanel(commands)
 
         row = tk.Frame(frm)
         row.pack(fill="x")
@@ -113,19 +237,67 @@ class KeysWindow(tk.Toplevel):
         themes.apply(self)
 
     def refresh(self):
-        saved = keystore.saved_keys()
         self.keys = keystore.all_keys()
+        names = {}
+        for name, key in keystore.env_items():
+            names.setdefault(key, name)
+        self._hide_actions()
         self.listbox.delete(0, "end")
         ledger = None
         if self.keys:
             ledger = gvs.UsageLedger(self.cache_dir / "usage_ledger.json")
             ledger.set_keys(self.keys)
         for i, key in enumerate(self.keys):
-            where = "added here" if key in saved and key not in keystore.env_keys() else "system setting"
             state = self.results.get(key) or ("Rejected by Google" if ledger.is_key_dead(i) else "")
-            self.listbox.insert("end", f"{i + 1:>2}. {keystore.mask(key)}   {where:<16} {state}")
+            text = key if key in self.shown else keystore.mask(key)
+            self.listbox.insert("end", f"{i + 1:>2}. {text}   {names.get(key, 'added here'):<17} {state}")
         if not self.keys:
             self.listbox.insert("end", "No keys yet. Add one below.")
+
+    def _hover(self, event):
+        row = self.listbox.nearest(event.y)
+        box = self.listbox.bbox(row) if 0 <= row < len(self.keys) else None
+        if not box or not box[1] <= event.y <= box[1] + box[3]:
+            self._hide_actions()
+        elif row != self.hovered:
+            self._show_actions(row)
+
+    def _show_actions(self, row):
+        box = self.listbox.bbox(row)
+        if not box:
+            return
+        self.hovered = row
+        self.show_button.config(text="Hide" if self.keys[row] in self.shown else "Show")
+        self.copy_button.config(text="Copy")
+        self.actions.place(relx=1.0, x=-4, y=box[1] + box[3] // 2, anchor="e")
+
+    def _hide_actions(self):
+        self.hovered = None
+        self.actions.place_forget()
+
+    def _left(self):
+        if self.winfo_exists():
+            under = str(self.winfo_containing(*self.winfo_pointerxy()) or "")
+            if not under.startswith(str(self.listbox)):
+                self._hide_actions()
+
+    def toggle_shown(self):
+        row = self.hovered
+        if row is None:
+            return
+        self.shown ^= {self.keys[row]}
+        self.refresh()
+        self.listbox.see(row)
+        self._show_actions(row)
+
+    def copy_key(self):
+        if self.hovered is not None:
+            copy_text(self, self.keys[self.hovered])
+            self.copy_button.config(text="Copied")
+
+    def _reload_if_changed(self, _event=None):
+        if keystore.all_keys() != self.keys:
+            self.refresh()
 
     def add(self):
         error = keystore.add_key(self.entry.get())
@@ -141,8 +313,10 @@ class KeysWindow(tk.Toplevel):
             return
         key = self.keys[sel[0]]
         if key in keystore.env_keys():
-            messagebox.showinfo("API key", "This key is an environment setting of your system, so it has to be removed there.\n"
-                                           + ("Search Windows for \"environment variables\"." if WINDOWS else "Look in your shell profile."), parent=self)
+            name = next(n for n, k in keystore.env_items() if k == key)
+            messagebox.showinfo("API key", f"This key is the environment variable {name}, so it has to be removed there.\n"
+                                           "The \"Terminal commands\" line in this window shows how."
+                                           + ("\nOr search Windows for \"environment variables\"." if WINDOWS else ""), parent=self)
             return
         if messagebox.askyesno("API key", f"Remove the key ending {key[-4:]}?", parent=self):
             keystore.remove_key(key)

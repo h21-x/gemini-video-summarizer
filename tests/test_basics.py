@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -201,6 +202,16 @@ class Files(unittest.TestCase):
             self.assertIsNotNone(keystore.add_key("short"))
         finally:
             keystore.STORE = real
+
+    @unittest.skipUnless(sys.platform == "win32", "reads the Windows settings")
+    def test_removed_windows_key_disappears(self):
+        old, new = "old-key-" + "x" * 30, "new-key-" + "y" * 30
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY_9": old}, clear=True):
+            with mock.patch.object(keystore, "_windows_env", return_value={"GEMINI_API_KEY_2": new}):
+                with mock.patch.object(keystore, "_from_terminal", return_value=False):
+                    self.assertEqual(keystore.env_items(), [("GEMINI_API_KEY_2", new)])
+                with mock.patch.object(keystore, "_from_terminal", return_value=True):
+                    self.assertEqual(keystore.env_keys(), [new, old])
 
 
 if __name__ == "__main__":
