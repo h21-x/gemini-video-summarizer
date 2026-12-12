@@ -1,6 +1,6 @@
 # personal data: never commit
-summaries/
-HISTORY.md
+/summaries/
+/HISTORY.md
 config.json
 api_keys.*
 cookies*.txt
