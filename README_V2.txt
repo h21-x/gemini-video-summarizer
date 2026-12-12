@@ -47,14 +47,24 @@ USE
     py gemini_video_summarizer_v2.py --search "gradient descent"   (search saved summaries)
   A playlist or channel URL is automatically expanded into all its videos.
 
-Output is Markdown (.md) only, saved under summaries/<Channel>/ (or
-summaries/<Channel> - [<Playlist>]/ when the video came from a real
-playlist), never a plain video-name.md sitting loose. Local files with no
-channel land in summaries/Local Files/; a URL whose channel can't be
-resolved lands in summaries/Unsorted/. One playlist always gets one folder,
-even when its videos were queued individually, as long as the video's own
-link still carries YouTube's &list=... parameter (a bare link copied outside
-a playlist has no way to expose that after the fact).
+OUTPUT
+Saved under summaries/<Channel>/ (or summaries/<Channel> - [<Playlist>]/ when
+the video came from a real playlist). Local files land in summaries/Local Files/;
+a link whose channel can't be read lands in summaries/Unsorted/.
+Pick any file types, at least one: web page (.html), PDF, Word (.docx), text
+(.txt), Markdown (.md). The web page has a contents list, Share, Save as PDF,
+Copy to clipboard and light/dark. PDF files are printed by your browser; if it
+cannot do that in the background, the web page is saved and you can use its
+"Save as PDF" button.
+    py gemini_video_summarizer_v2.py --formats html,txt <source>
+
+CHOICES
+Style: Standard, Quick Notes, Full Lesson or Auto. Web research: Off, On or
+Auto (needs a Google key with search allowance; many free keys have none).
+Language, subject and extra instructions. They apply to the whole queue, or to
+single videos ("Settings" > "Apply to selected videos"), and can be saved as
+your default. Every video is checked against its notes in a second request.
+    py gemini_video_summarizer_v2.py --style auto --web off <source>
 
 CONFIG FILE (optional)
 Copy config.example.json to config.json in this folder to set defaults
@@ -70,24 +80,21 @@ Use --search "term" to find a past summary by title or content, without
 processing anything.
 
 HOW LONG VIDEOS ARE HANDLED
-The same duration-based decision applies whether the source is a local file,
-a YouTube link, or a link from anywhere else yt-dlp supports:
-  - up to ~50 minutes  -> one pass at full/default resolution (max detail
-                          for on-screen text, code, diagrams, numbers)
-  - up to ~165 minutes -> one pass at low resolution (still a single,
-                          holistic analysis - no fragmentation)
-  - beyond ~165 minutes -> split into parts at natural pauses in the audio
-                          (detected automatically, never mid-sentence or
-                          mid-topic), each summarized as structured notes
-                          with absolute timestamps, then merged into one
-                          unified report, with a lightweight consistency
-                          check appended if anything looks off. Requires
-                          ffmpeg (see SETUP above).
-A YouTube link that fits in the first two tiers is sent straight to Gemini
-and never downloaded at all. Other links, and videos long enough to need
-splitting, get downloaded once into a resumable location - if processing
-is interrupted partway through a long video's parts, re-running picks up
-from the last completed part instead of starting over.
+Public YouTube links are never downloaded:
+  - up to ~50 minutes  -> one pass at full picture detail
+  - longer             -> parts of about 30 minutes, read straight from the
+                          link and worked on at the same time, one key each.
+                          Parts start at chapters when the video has them.
+                          No ffmpeg needed.
+Local files and other links:
+  - up to ~50 minutes  -> one pass at full picture detail
+  - up to ~165 minutes -> one pass at low detail
+  - longer             -> split at pauses in the audio (needs ffmpeg), parts
+                          worked on at the same time
+Each part's notes are kept as written; only the short summary and takeaways are
+written over the whole video. If a long video is interrupted, running it again
+does only the missing parts. Downloaded videos and temporary files are deleted
+when the batch ends; your own files are never touched.
 
 WHAT'S NEW VS V1
 - Accepts YouTube links (including Shorts, youtu.be, /embed/, /live/,

@@ -12,6 +12,25 @@ in the `_v2` files and new companions.
 
 ---
 
+## 13 December 2026 (version 1.3.0)
+
+- Fixed: asking for a video with another subject, language, style or instruction returned the old notes.
+- Fixed: a cut-off answer is continued, and partial notes are never saved.
+- Fixed: with a browser login set, YouTube's lookup failed, so long videos were not split and had no channel folder.
+  The login is now used only when a video needs it.
+- Fixed: a request could wait up to 20 minutes on a stuck service. Each now has a time limit, and a busy or slow
+  model is left for the next one.
+- Fixed: the window's output stayed captured after a batch with two or more videos.
+- Every video is checked against its notes in a second request; missing points go into their sections.
+- Long YouTube videos are read straight from the link in parts of about 30 minutes, at the same time, split at
+  chapters. No download or ffmpeg. Local files: pause detection reads the audio only.
+- Styles: Standard, Quick Notes, Full Lesson, or Auto. Web research Off, On or Auto, with real sources.
+- File types: web page (Share, Save as PDF, Copy to clipboard, light/dark), PDF, Word, text, Markdown; any, at least one.
+- Settings apply to the whole queue or to single videos, and can be saved as the default.
+- "Copy notes" in the window and library. A more compact window. The queue shows each video's stage and the free
+  allowance left, and errors in plain words.
+- New files: completeness.py, notes_html.py, exports.py, modes.py.
+
 ## 12 December 2026
 
 - Subject playbooks (templates/) replace the fixed 14-section prompt; Auto mode picks by what the video contains.

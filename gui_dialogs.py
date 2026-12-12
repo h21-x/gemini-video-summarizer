@@ -5,7 +5,6 @@ import sys
 import threading
 import webbrowser
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -13,7 +12,9 @@ import gemini_video_summarizer_v2 as gvs
 import housekeeping
 import keystore
 import themes
-from appdir import APP_DIR, MONO, WINDOWS, open_path, reveal
+from appdir import APP_DIR, MONO, WINDOWS, local_time, open_path, reveal
+import exports
+import notes_html
 
 KEYS_URL = "https://aistudio.google.com/apikey"
 KEY_GUIDE = """How to get a key (one for each project)
@@ -453,6 +454,7 @@ class LibraryWindow(tk.Toplevel):
         row.pack(fill="x", pady=(8, 0))
         button(row, "Open summary", self.open_file, "Opens the selected summary. Double-click a row does the same.", padx=0)
         button(row, "Show in folder", self.show_in_folder, "Opens its folder with the file selected.")
+        button(row, "Copy notes", self.copy_notes, "Copies the notes of the selected summary to the clipboard.")
         button(row, "Copy link", self.copy_link, "Copies the video link.")
         button(row, "Open \"Newest first\" folder", self.open_newest, "A folder with every summary named by date and time.")
         button(row, "Refresh", self.reload, "Reads the summaries again.", side="right")
@@ -478,7 +480,7 @@ class LibraryWindow(tk.Toplevel):
         self.tree.delete(*self.tree.get_children())
         self.shown = {}
         for r in rows:
-            made = datetime.fromtimestamp(r["made"]).strftime("%d %b %Y %H:%M")
+            made = local_time(r["made"])
             self.shown[self.tree.insert("", "end", values=(made, r["title"], r["folder"], r["subject"]))] = r
         self.count.config(text=f"{len(rows)} of {len(self.rows)}")
 
@@ -489,12 +491,26 @@ class LibraryWindow(tk.Toplevel):
     def open_file(self):
         row = self.selected()
         if row:
-            open_path(row["path"])
+            source = gvs.notes_source(row["path"], self.cache_dir)
+            open_path(notes_html.ensure(source) if Path(row["path"]).suffix == ".md" else row["path"])
 
     def show_in_folder(self):
         row = self.selected()
         if row:
             reveal(row["path"])
+
+    def copy_notes(self):
+        row = self.selected()
+        if not row:
+            return
+        try:
+            text = exports.plain_notes(gvs.notes_source(row["path"], self.cache_dir))
+        except OSError as e:
+            messagebox.showerror("Could not copy the notes", str(e), parent=self)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update()
 
     def copy_link(self):
         row = self.selected()

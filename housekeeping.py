@@ -16,7 +16,8 @@ except ImportError:  # macOS and Linux
 
 NEWEST_DIR = "_Newest first"
 _STAMP = re.compile(r"_(\d{8}_\d{6})$")
-_VIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{4} - .+\.md$")
+SUMMARY_TYPES = (".md", ".html", ".pdf", ".docx", ".txt")  # the first one present stands for the summary
+_VIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2} \d{4} - .+\.(md|html|pdf|docx|txt)$")
 
 
 # -- cleanup -----------------------------------------------------------------
@@ -87,6 +88,14 @@ def cleanup_temp(cache_dir: Path, temp_root: Path = None):
                 targets.append(path)
         except OSError:
             pass
+    # Resume files of long videos that were never finished.
+    old = time.time() - 14 * 24 * 3600
+    for path in (cache_dir / "checkpoints").glob("*.json"):
+        try:
+            if path.stat().st_mtime < old:
+                targets.append(path)
+        except OSError:
+            pass
     count, freed = 0, 0
     for path in targets:
         size = _size(path)
@@ -112,11 +121,18 @@ def created_time(path: Path) -> float:
 
 
 def list_summaries(root: Path):
-    """[(created, path)] of every summary under root, newest first."""
+    """[(created, path)] of every summary under root, newest first: one per summary, whatever file types it was saved as."""
     found = []
     for folder in root.iterdir() if root.is_dir() else []:
         if folder.is_dir() and folder.name != NEWEST_DIR:
-            for path in folder.glob("*.md"):
+            best = {}
+            for path in folder.iterdir():
+                kind = path.suffix.lower()
+                if kind in SUMMARY_TYPES and (kind == ".md" or _STAMP.search(path.stem)):
+                    rank = SUMMARY_TYPES.index(kind)
+                    if path.stem not in best or rank < best[path.stem][0]:
+                        best[path.stem] = (rank, path)
+            for _rank, path in best.values():
                 try:
                     found.append((created_time(path), path))
                 except OSError:
@@ -129,7 +145,7 @@ def _view_name(created: float, path: Path, room: int) -> str:
     title = _STAMP.sub("", path.stem).replace("_", " ")
     head = datetime.fromtimestamp(created).strftime("%Y-%m-%d %H%M") + " - "
     body = f"{path.parent.name.replace('_', ' ')} - {title}"
-    return head + body[:max(20, room - len(head) - 3)].rstrip() + ".md"
+    return head + body[:max(20, room - len(head) - 5)].rstrip() + path.suffix.lower()
 
 
 def refresh_newest_view(root: Path) -> int:
@@ -147,11 +163,12 @@ def refresh_newest_view(root: Path) -> int:
         name = _view_name(created, path, room)
         n = 2
         while name.lower() in wanted:
-            name = _view_name(created, path, room)[:-3] + f" ({n}).md"
+            plain = Path(_view_name(created, path, room))
+            name = f"{plain.stem} ({n}){plain.suffix}"
             n += 1
         wanted[name.lower()] = (name, path)
 
-    for old in view.glob("*.md"):
+    for old in [p for p in view.iterdir() if p.suffix.lower() in SUMMARY_TYPES]:
         target = wanted.get(old.name.lower())
         if target is None:
             if _VIEW_NAME.match(old.name):

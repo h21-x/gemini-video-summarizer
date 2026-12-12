@@ -4,9 +4,11 @@ APP_DIR  your files: config.json, summaries/, HISTORY.md
 RES_DIR  the program's files: templates/, assets/
 On Windows, and when run from source, both are the program's own folder. A packaged macOS or Linux app cannot rely on
 writing next to itself, so your files go to ~/GeminiVideoSummarizer."""
+import locale
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
@@ -48,3 +50,54 @@ def reveal(path):
         subprocess.Popen(["open", "-R", str(path)])
     else:
         open_path(Path(path).parent)
+
+
+def _moment(value):
+    """A datetime in this computer's time zone, from a datetime, a file time or an ISO text."""
+    if isinstance(value, (int, float)):
+        value = datetime.fromtimestamp(value)
+    elif isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.astimezone()
+
+
+def _windows_format(function: str, flags: int, moment) -> str:
+    """Date or time written the way this user set it in Windows (Settings > Time & language)."""
+    import ctypes
+    fields = (moment.year, moment.month, 0, moment.day, moment.hour, moment.minute, moment.second, 0)
+    system_time = (ctypes.c_ushort * 8)(*fields)
+    out = ctypes.create_unicode_buffer(80)
+    call = getattr(ctypes.windll.kernel32, function)
+    extra = (None,) if function == "GetDateFormatEx" else ()
+    if not call(None, flags, system_time, None, out, len(out), *extra):
+        raise OSError(function + " failed")
+    return out.value
+
+
+def local_date(value) -> str:
+    moment = _moment(value)
+    if WINDOWS:
+        return _windows_format("GetDateFormatEx", 1, moment)  # DATE_SHORTDATE
+    return moment.strftime("%x")
+
+
+def local_clock(value) -> str:
+    moment = _moment(value)
+    if WINDOWS:
+        return _windows_format("GetTimeFormatEx", 2, moment)  # TIME_NOSECONDS
+    return moment.strftime("%X")
+
+
+def local_time(value) -> str:
+    """Date and time as this computer shows them; text that is not a time comes back unchanged."""
+    try:
+        return f"{local_date(value)} {local_clock(value)}"
+    except (ValueError, OverflowError, OSError):
+        return str(value)
+
+
+if not WINDOWS:
+    try:
+        locale.setlocale(locale.LC_TIME, "")  # use the user's date and time format, not the built-in English one
+    except locale.Error:
+        pass

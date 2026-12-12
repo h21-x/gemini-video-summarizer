@@ -2,14 +2,19 @@
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import completeness
 import gemini_video_summarizer_v2 as gvs
 import housekeeping
 import keystore
+import exports
+import modes
+import notes_html
 import prompting
 from links import clean_url
 
@@ -57,13 +62,298 @@ class Prompts(unittest.TestCase):
 
     def test_chunk_and_merge_prompts_format(self):
         gvs.CHUNK_NOTES_PROMPT_TEMPLATE.format(idx=1, total=2, start_hms="00:00:00", recap_block="",
-                                               language_line="", playbooks=prompting.playbooks())
-        gvs.MERGE_PROMPT_TEMPLATE.format(total=2, header=prompting.header_block(),
-                                         structure=prompting.report_structure(), combined_notes="n", language_line="")
+                                               language_line="", playbooks=prompting.playbooks(), extra="",
+                                               main=modes.chunk_main("lesson"))
+        completeness.JOIN_PROMPT.format(header=prompting.header_block(), headings="Walkthrough", notes="n {x}",
+                                        language_line="", extra="", framing=modes.framing("lesson"))
+        completeness.CHECK_PROMPT.format(notes="n {x}", offset="", language_line="")
 
     def test_quota_error_is_not_a_length_error(self):
         self.assertFalse(gvs.looks_like_length_error(Exception("429 RESOURCE_EXHAUSTED: token quota")))
         self.assertTrue(gvs.looks_like_length_error(Exception("400 INVALID_ARGUMENT: input too long")))
+
+
+class Answer:
+    def __init__(self, text, reason="STOP"):
+        self.text = text
+        self.candidates = [type("C", (), {"finish_reason": reason})()]
+
+
+class Completeness(unittest.TestCase):
+    NOTES = ("TITLE: T\n\n# In short\nAbout it.\n\n# Walkthrough\n- 00:00:05 start\n- 00:02:00 end\n\n"
+             "# Takeaways\n- one\n")
+
+    def test_cut_off_answer_is_continued(self):
+        replies = [Answer("The first half of the sentence and", "MAX_TOKENS"),
+                   Answer(" of the sentence and the second half.")]
+        asked = []
+        text = completeness.whole_answer(lambda c: asked.append(c) or replies.pop(0), ["video", "prompt"])
+        self.assertEqual(text, "The first half of the sentence and the second half.")
+        self.assertEqual(len(asked), 2)
+
+    def test_partial_answer_is_never_returned(self):
+        for reply in (Answer("half", "MAX_TOKENS"), Answer("half", "SAFETY"), Answer("")):
+            with self.assertRaises(completeness.IncompleteAnswer):
+                completeness.whole_answer(lambda c: reply, ["p"])
+
+    def test_missing_points_go_into_their_sections(self):
+        answer = ("ADD UNDER: # Walkthrough\n- 00:01:00 the middle\nEND\nADD UNDER: Takeaways\n- two\nEND\n"
+                  "ADD UNDER: Recipes\n- soup\nEND\nCOULD NOT VERIFY: the price on screen")
+        notes, added, unverified = completeness.apply_check(self.NOTES, answer)
+        self.assertEqual((added, unverified), (3, ["the price on screen"]))
+        self.assertLess(notes.index("00:00:05"), notes.index("00:01:00"))
+        self.assertLess(notes.index("00:01:00"), notes.index("00:02:00"))
+        self.assertIn("- one\n- two", notes)
+        self.assertLess(notes.index("# Also in this video"), notes.index("# Takeaways"))
+        self.assertTrue(notes.startswith("TITLE: T"))
+        self.assertEqual(completeness.apply_check(self.NOTES, "NOTHING MISSING")[:2], (self.NOTES, 0))
+        with self.assertRaises(completeness.IncompleteAnswer):
+            completeness.apply_check(self.NOTES, "Looks good to me.")
+
+    def test_header_lines_and_copied_descriptions(self):
+        fields, body = gvs.extract_header_fields("TITLE: T\nTAGS: a\n\nSTYLE: quick\nWEB: no\n\n# In short\nx")
+        self.assertEqual((fields["STYLE"], fields["WEB"], body), ("quick", "no", "# In short\nx"))
+        self.assertEqual(completeness.clean_headings("# In short - 2 or 3 sentences.\n# Key points \u2013 every one.\n# Cost - benefit"),
+                         "# In short\n# Key points\n# Cost - benefit")
+
+    def test_long_video_parts_are_kept_as_written(self):
+        parts = ["# Walkthrough\n- 00:00:01 a\n\n# Numbers\n| n | v |\n|---|---|\n| a | 1 |",
+                 "# Walkthrough\n- 00:45:01 b\n\n# Key numbers\n| n | v |\n|---|---|\n| b | 2 |",
+                 "# Numbers\n| n | v |\n|---|---|\n| c | 3 |"]
+        joined = completeness.join_parts(parts)
+        final = completeness.finish_long(joined, "TITLE: T\n\n# In short\nShort.\n# Takeaways\n- t\nSAME: Key numbers = Numbers")
+        for line in ("- 00:00:01 a", "- 00:45:01 b", "| a | 1 |", "| b | 2 |", "| c | 3 |"):
+            self.assertIn(line, final)
+        self.assertNotIn("# Key numbers", final)
+        self.assertLess(final.index("# In short"), final.index("# Walkthrough"))
+        self.assertLess(final.index("# Numbers"), final.index("# Takeaways"))
+
+    def test_saved_result_depends_on_the_request(self):
+        base = gvs.cache_key_for("https://youtu.be/abc123def", True, "https://youtu.be/abc123def", None, None)
+        self.assertEqual(gvs.variant_suffix("English"), "")
+        with mock.patch.object(gvs, "TEMPLATE", "Sports"):
+            sports = gvs.variant_suffix("English")
+        with mock.patch.object(gvs, "EXTRA_INSTRUCTIONS", "only goals"):
+            extra = gvs.variant_suffix("English")
+        self.assertEqual(len({base, base + sports, base + extra, base + gvs.variant_suffix("Hindi")}), 4)
+
+
+class NotesPage(unittest.TestCase):
+    MD = ("# A <b>title</b>\n\n**Source:** https://www.youtube.com/watch?v=abc123\n\n**Category:** Other\n\n"
+          "**Tags:** -\n\n# Walkthrough\n- 00:01:30 the point $\\rightarrow$ the result\n  - nested\n"
+          "<script>alert(1)</script> [bad](javascript:alert(1)) <img src=x onerror=alert(1)>\n\n"
+          "| a | b |\n|---|---|\n| 1 | **2** |\n")
+
+    def test_video_text_cannot_run_anything(self):
+        page = notes_html.page(self.MD)
+        self.assertEqual(page.count("<script>"), 1)
+        self.assertNotIn("<img", page)
+        self.assertNotIn('href="javascript', page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_layout_links_and_symbols(self):
+        page = notes_html.page(self.MD)
+        self.assertIn('<h2 id="s1">Walkthrough</h2>', page)
+        self.assertIn("watch?v=abc123&amp;t=90s", page)
+        self.assertIn("point → the result", page)
+        self.assertIn("<td><strong>2</strong></td>", page)
+        self.assertIn("<ul><li>nested</li></ul>", page)
+
+    def test_local_path_is_not_shown(self):
+        page = notes_html.page("# T\n\n**Source:** C:\\Users\\someone\\clip.mp4\n\ntext")
+        self.assertIn("clip.mp4", page)
+        self.assertNotIn("someone", page)
+
+
+class Speed(unittest.TestCase):
+    def test_long_youtube_videos_are_read_in_parts_from_the_link(self):
+        self.assertEqual(gvs.choose_plan(55 * 60, can_clip=True), "chunked")
+        self.assertEqual(gvs.choose_plan(55 * 60), "single_low")
+        self.assertEqual(gvs.choose_plan(20 * 60), "single_default")
+        self.assertEqual(gvs.clip_boundaries(3600, []), [0.0, 1800.0, 3600.0])
+        self.assertEqual(gvs.clip_boundaries(3600, [0, 1650, 2100]), [0.0, 1650.0, 3600.0])  # the nearest chapter
+        self.assertEqual(gvs.clip_boundaries(3600, [0, 600]), [0.0, 1800.0, 3600.0])  # too far: even parts
+
+    def test_times_counted_from_a_part_are_moved_to_the_full_video(self):
+        self.assertEqual(gvs.absolute_times("- 00:00:10 a\n- 00:20:00 b", 1800, 3600), "- 00:30:10 a\n- 00:50:00 b")
+        for right in ("- 00:30:10 a", "no times", "- 00:00:10 early"):
+            self.assertEqual(gvs.absolute_times(right, 30 if "early" in right else 1800, 3600), right)
+
+    def test_login_is_only_used_when_needed(self):
+        calls = []
+
+        class Tool:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+
+            def extract_info(self, url, download=False):
+                calls.append("cookiefile" in self.options)
+                if url == "members" and "cookiefile" not in self.options:
+                    raise RuntimeError("Join this channel to get access to members-only content")
+                return {"id": url}
+
+        import yt_dlp
+        with mock.patch.object(yt_dlp, "YoutubeDL", Tool), mock.patch.object(gvs, "COOKIES_FILE", "c.txt"):
+            gvs._ydl_info("public")
+            gvs._ydl_info("members")
+        self.assertEqual(calls, [False, False, True])
+        self.assertEqual(len(gvs._login_attempts()), 2)
+
+    def test_every_request_has_a_time_limit(self):
+        self.assertEqual(gvs.time_limit(["text"]), 150)
+        self.assertEqual(gvs.time_limit([object(), "p"], 600), 210)
+        self.assertEqual(gvs.time_limit([object(), "p"], 10 ** 6), 900)
+        config = gvs.request_config("gemini-3.8-flash", 150, quick=True)
+        self.assertEqual(config.http_options.timeout, 150000)
+        self.assertIsNotNone(config.thinking_config)
+        self.assertIsNone(gvs.request_config("gemini-2.5-flash", 150, quick=True).thinking_config)
+
+
+class Choices(unittest.TestCase):
+    MD = ("# Title\n\n**Source:** C:\\Users\\someone\\clip.mp4\n\n# In short\n**Bold** $\\rightarrow$ text & <more>\n\n"
+          "- one\n  - two\n\n| a | b |\n|---|---|\n| 1 |\n")
+
+    def test_word_and_text_files(self):
+        import zipfile
+        from xml.dom import minidom
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            md = Path(tmp) / "n.md"
+            md.write_text(self.MD, encoding="utf-8")
+            made, problems = exports.export(md, ["md", "txt", "docx", "html"])
+            self.assertEqual((sorted(made), problems), (["docx", "html", "md", "txt"], []))
+            with zipfile.ZipFile(made["docx"]) as z:
+                for name in z.namelist():
+                    minidom.parseString(z.read(name))
+                document = z.read("word/document.xml").decode("utf-8")
+            text = made["txt"].read_text(encoding="utf-8")
+            for out in (document, text):
+                self.assertIn("→", out)
+                self.assertNotIn("someone", out)
+            self.assertIn("IN SHORT", text)
+
+    def test_any_file_types_can_be_chosen_without_markdown(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            source = Path(tmp) / "sources" / "Clip_20261213_101010.md"
+            source.parent.mkdir()
+            source.write_text(self.MD, encoding="utf-8")
+            folder = Path(tmp) / "summaries" / "Channel"
+            made, problems = exports.export(source, ["txt", "docx"], folder)
+            self.assertEqual((sorted(p.name for p in folder.iterdir()), problems),
+                             (["Clip_20261213_101010.docx", "Clip_20261213_101010.txt"], []))
+            self.assertEqual(gvs.main_file(made).suffix, ".docx")
+            self.assertEqual(gvs.notes_source(made["txt"], Path(tmp)), source)
+            self.assertEqual([p.suffix for _, p in housekeeping.list_summaries(Path(tmp) / "summaries")], [".docx"])
+            self.assertEqual(exports.chosen([]), ["html"])
+            with mock.patch.object(exports, "write_pdf", side_effect=RuntimeError("no browser")):
+                made, problems = exports.export(source, ["pdf"], Path(tmp) / "other")
+            self.assertEqual(list(made), ["html"])  # never left without a file to open
+            self.assertEqual(len(problems), 2)
+
+    def test_links_stay_whole_and_an_unclosed_block_is_read(self):
+        md = "# T\n\n**Source:** https://www.youtube.com/watch?v=abc\n\n# Walkthrough\n- 00:00:01 a\n"
+        self.assertIn("https://www.youtube.com/watch?v=abc", exports.to_text(md))
+        notes, added, _ = completeness.apply_check(md, "ADD UNDER: # Walkthrough\n- 00:00:05 b")
+        self.assertEqual(added, 1)
+        self.assertIn("00:00:05 b", notes)
+        notes, added, _ = completeness.apply_check(md, "**Add under: Walkthrough**\n- 00:00:07 c\n**End**")
+        self.assertEqual((added, "**" in notes.split("00:00:07")[1]), (1, False))
+        replies = iter(["gibberish", "NOTHING MISSING"])
+        cursor = mock.Mock()
+        with mock.patch.object(gvs, "order_models", lambda c, m: list(m)), mock.patch.object(gvs, "ask", lambda *a, **k: next(replies)):
+            self.assertEqual(gvs.check_notes(cursor, "v", md, ["one"], "English", None), (md, []))
+
+    def test_each_video_can_have_its_own_settings(self):
+        seen = {}
+
+        def run(name, style, subject):
+            gvs.use_choices({"STYLE": style, "TEMPLATE": subject, "WEB": "off", "EXTRA_INSTRUCTIONS": ""})
+            barrier.wait()
+            seen[name] = (gvs.current_style(), gvs.variant_suffix("English"))
+
+        barrier = threading.Barrier(2)
+        threads = [threading.Thread(target=run, args=a) for a in (("a", "lesson", "Sports"), ("b", "quick", prompting.AUTO))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(seen, {"a": ("lesson", "|subject=Sports|style=lesson"), "b": ("quick", "|style=quick")})
+        self.assertEqual(gvs.current_style(), "standard")  # this thread was not touched
+
+    def test_every_style_has_its_sections(self):
+        for style, layout in modes.LAYOUT.items():
+            text = prompting.report_structure("Auto", "", style)
+            for heading in (*layout["front"], layout["main"], layout["back"]):
+                self.assertIn(f"# {heading}", text)
+                self.assertIn(f"# {heading}", modes.structure(style))
+            self.assertIn(f"# {layout['main']}", modes.chunk_main(style))
+
+    def test_auto_reads_its_choice(self):
+        self.assertEqual(modes.read_choice({"STYLE": "Lesson.", "WEB": "yes", "WHY": "a course"}), ("lesson", True, "a course"))
+        self.assertEqual(modes.read_choice({"STYLE": "fancy"}), (None, None, ""))
+        with mock.patch.object(gvs, "STYLE", "auto"), mock.patch.object(gvs, "WEB", "auto"):
+            gvs._CHOSEN.style = gvs._CHOSEN.web = None
+            prompt = gvs.build_prompt("", "English")
+        for word in ("STYLE:", "WEB:", "# Lessons", "# Key points", "# Walkthrough"):
+            self.assertIn(word, prompt)
+
+    def test_web_additions_need_real_sources(self):
+        notes = "# In short\nx\n\n# Walkthrough\n- a\n"
+        answer = "ADD UNDER: In short\nNewer: see https://made.up/link [here](https://made.up/2)\nEND"
+        self.assertEqual(modes.add_research(notes, answer, []), (notes, 0))
+        out, added = modes.add_research(notes, answer, [("Real", "https://real.example/a")])
+        self.assertEqual(added, 1)
+        self.assertNotIn("made.up", out)
+        self.assertIn("> **From the web**", out)
+        self.assertIn("[Real](https://real.example/a)", out)
+
+    def test_saved_choices_and_what_auto_learns(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            with mock.patch.object(modes, "settings_file", lambda: Path(tmp) / "settings.json"):
+                self.assertEqual(modes.load_settings()["style"], "standard")
+                modes.save_settings({"style": "auto", "formats": ["pdf"], "nonsense": 1})
+                modes.learn("Channel", "lesson", "on")
+                saved = modes.load_settings()
+                self.assertEqual((saved["style"], saved["formats"]), ("auto", ["pdf"]))
+                self.assertEqual(modes.learned_for("Channel"), {"style": "lesson", "web": "on"})
+                modes.forget_learned()
+                self.assertEqual(modes.learned_for("Channel"), {})
+
+
+class Pipeline(unittest.TestCase):
+    """A short video from end to end with a stand-in model: the notes, the check, and nothing partial."""
+
+    def run_with(self, replies):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rotator = gvs.KeyRotator(["k" * 30], Path(tmp))
+            asked = []
+
+            def generate_content(model, contents, **_):
+                asked.append(contents)
+                reply = replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+            rotator.clients = [type("C", (), {"models": type("M", (), {"generate_content": staticmethod(generate_content)})})()]
+            text, _ = gvs.generate_summary(rotator.cursor(), "video", False, None, ["m"])
+            return text, asked
+
+    def test_two_requests_and_the_gap_is_filled(self):
+        text, asked = self.run_with([Answer("# In short\nx\n\n# Takeaways\n- one"),
+                                     Answer("ADD UNDER: Takeaways\n- two\nEND")])
+        self.assertEqual(len(asked), 2)
+        self.assertIn("- one\n- two", text)
+
+    def test_failed_check_keeps_the_notes_and_says_so(self):
+        text, _ = self.run_with([Answer("# In short\nx"), Exception("400 INVALID_ARGUMENT")])
+        self.assertIn("Completeness was not checked", text)
+        self.assertIn("# In short", text)
 
 
 class Keys(unittest.TestCase):
@@ -238,6 +528,15 @@ class Files(unittest.TestCase):
         from gui_dialogs import terminal_commands
         for system, want in (("win32", ["Windows", "Windows"]), ("darwin", ["macOS"]), ("linux", ["Linux"])):
             self.assertEqual([h.split()[0] for h, _ in terminal_commands(system)], want)
+
+    def test_times_follow_the_system(self):
+        from datetime import datetime
+        import appdir
+        stamp = "2026-12-12T16:16:06+05:30"
+        shown = appdir.local_time(stamp)
+        self.assertNotIn("T1", shown)
+        self.assertEqual(shown, appdir.local_time(datetime.fromisoformat(stamp).timestamp()))
+        self.assertEqual(appdir.local_time("?"), "?")
 
 
 if __name__ == "__main__":

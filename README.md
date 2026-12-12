@@ -8,6 +8,11 @@ From source on macOS or Linux: `bash run.sh`
 
 ![The app window](docs/soft.png)
 
+- Saves notes as web page, PDF, Word, text or Markdown. The web page has Share, Save as PDF and Copy buttons.
+- Standard, Quick Notes, Full Lesson or Auto, for the whole queue or single videos.
+- Checks every set of notes against the video and adds what was missed.
+- Long YouTube videos are read in parts at the same time, with nothing to download.
+
 Unzip, run, click **API keys...**, paste a link, click **Start Queue**. Details: [README_V2.txt](README_V2.txt).
 
 Videos are sent to Google's Gemini service under your own key.

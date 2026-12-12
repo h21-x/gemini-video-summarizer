@@ -19,10 +19,13 @@ for _stream in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gemini_video_summarizer_v2 as gvs
+import exports
+import modes
+import notes_html
 import prompting
 import themes
 from links import split_sources
-from appdir import APP_DIR, RES_DIR, MAC, MONO, open_path, reveal
+from appdir import APP_DIR, RES_DIR, MAC, MONO, open_path, reveal, local_time
 from gui_dialogs import KeysWindow, LibraryWindow, Tooltip, button
 
 
@@ -52,7 +55,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Gemini Video Summarizer")
-        self.geometry("820x700")
+        self.geometry("780x640")
         self.minsize(700, 520)
         self.last_output = None
         self.queue_items = []  # list of dict: id, source, status, force, error, result_path, dup_info
@@ -76,25 +79,64 @@ class App(tk.Tk):
         Tooltip(entry, "Paste video links (YouTube, Instagram and others) or file paths.\n"
                        "Tracking parts of links are removed for you.")
 
+        saved = modes.load_settings()
+        language = saved["language"] or gvs.load_config(APP_DIR).get("language") or "English"
+
+        self.style_var = tk.StringVar(value=modes.STYLES[saved["style"]])
+        self.web_var = tk.StringVar(value=modes.WEB[saved["web"]])
+        self.language_var = tk.StringVar(value=language)
+        self.subject_var = tk.StringVar(value=saved["subject"] if saved["subject"] in prompting.category_names() else prompting.AUTO)
         row = tk.Frame(frm)
         row.pack(fill="x", pady=(2, 2))
-        tk.Label(row, text="Subject:").pack(side="left")
-        self.subject_var = tk.StringVar(value=prompting.AUTO)
-        subject = tk.OptionMenu(row, self.subject_var, prompting.AUTO, *prompting.category_names())
-        subject.config(width=26, anchor="w")
-        subject.pack(side="left", padx=(6, 0))
-        Tooltip(subject, "Auto: the tool watches the video and picks the right kind of summary.\n"
-                         "Choose a subject only if you want to force it. Applies to the whole queue.")
-        tk.Label(row, text="Extra instructions:").pack(side="left", padx=(12, 0))
-        self.extra_var = tk.StringVar()
+        for label, var, choices, width, tip in (
+                ("Style", self.style_var, list(modes.STYLES.values()), 9,
+                 "Standard: structured and complete. Quick Notes: every point, as short as possible.\n"
+                 "Full Lesson: explained for learning. Auto: picks one for each video."),
+                ("Web", self.web_var, list(modes.WEB.values()), 4,
+                 "Web research: adds background and newer facts, marked and with sources.\nUses one more request."),
+                ("Language", self.language_var, list(dict.fromkeys((language, *modes.LANGUAGES))), 8,
+                 "The language the notes are written in."),
+                ("Subject", self.subject_var, [prompting.AUTO, *prompting.category_names()], 16,
+                 "Auto: the tool watches the video and picks the right kind of summary.\n"
+                 "Choose a subject only if you want to force it.")):
+            tk.Label(row, text=label).pack(side="left", padx=(0 if label == "Style" else 10, 0))
+            menu = tk.OptionMenu(row, var, *choices)
+            menu.config(width=width, anchor="w")
+            menu.pack(side="left", padx=(4, 0))
+            Tooltip(menu, tip)
+
+        row = tk.Frame(frm)
+        row.pack(fill="x", pady=(2, 2))
+        tk.Label(row, text="Save as").pack(side="left")
+        self.format_vars = {}
+        for fmt, name in (("html", "HTML"), ("pdf", "PDF"), ("docx", "Word"), ("txt", "TXT"), ("md", "Markdown")):
+            var = self.format_vars[fmt] = tk.BooleanVar(value=fmt in exports.chosen(saved["formats"]))
+            box = tk.Checkbutton(row, text=name, variable=var, command=lambda f=fmt: self._keep_one_format(f))
+            box.pack(side="left", padx=(4, 0))
+            Tooltip(box, f"{exports.FORMATS[fmt]}. Pick any; at least one.")
+        self._menu_button(row, "Settings \u25be", "Apply these choices to videos in the queue, or keep them for next time.", (
+            ("Apply to selected videos", self.apply_to_selected),
+            ("Apply to the whole queue", self.apply_to_all),
+            None,
+            ("Save as my default", self.save_defaults),
+            ("Forget Auto's habits", self.forget_auto)), side="right")
+
+        row = tk.Frame(frm)
+        row.pack(fill="x", pady=(2, 4))
+        tk.Label(row, text="Extra instructions").pack(side="left")
+        self.extra_var = tk.StringVar(value=saved["extra"])
         extra = tk.Entry(row, textvariable=self.extra_var)
         extra.pack(side="left", fill="x", expand=True, padx=(6, 0))
         Tooltip(extra, "Optional. For example: focus on the entry rules, or list every product and price.")
+        self._wanted = self._choices()
+        for var in (self.style_var, self.web_var, self.language_var, self.subject_var):
+            var.trace_add("write", lambda *_: self.after_idle(self._recheck_duplicates))
+        self.extra_var.trace_add("write", lambda *_: self.after(300, self._recheck_duplicates))
 
-        tk.Label(frm, text="Queue:").pack(anchor="w", pady=(6, 0))
+        tk.Label(frm, text="Queue").pack(anchor="w")
         q_row = tk.Frame(frm)
         q_row.pack(fill="both", expand=False)
-        self.queue_list = tk.Listbox(q_row, height=10, font=(MONO, 9), selectmode="extended")
+        self.queue_list = tk.Listbox(q_row, height=8, font=(MONO, 9), selectmode="extended")
         self.queue_list.pack(side="left", fill="both", expand=True)
         qsb = tk.Scrollbar(q_row, command=self.queue_list.yview)
         qsb.pack(side="left", fill="y")
@@ -109,18 +151,31 @@ class App(tk.Tk):
             self.queue_list.bind("<Command-c>", lambda _e: self.copy_selected_sources())
         self._queue_menu = tk.Menu(self, tearoff=0)
         self._queue_menu.add_command(label="Copy link(s)", command=self.copy_selected_sources)
+        self._queue_menu.add_command(label="Apply settings to these", command=self.apply_to_selected)
+        self._queue_menu.add_command(label="Toggle Force", command=self.toggle_force_selected)
+        self._queue_menu.add_command(label="Remove", command=self.remove_selected)
 
         q_btn_row = tk.Frame(frm)
         q_btn_row.pack(fill="x", pady=(4, 8))
         self.start_btn = button(q_btn_row, "Start Queue", self.start_queue, "Summarises everything waiting in the list.", padx=0)
-        button(q_btn_row, "Copy Selected", self.copy_selected_sources, "Copies the selected links.")
-        button(q_btn_row, "Remove Selected", self.remove_selected, "Takes the selected rows off the list.")
-        button(q_btn_row, "Clear Queue", self.clear_queue, "Empties the list. Saved summaries are not touched.")
-        button(q_btn_row, "Toggle Force", self.toggle_force_selected, "Summarise the selected video again, even if it was done before.")
-        button(q_btn_row, "Retry Failed", self.retry_failed, "Puts failed rows back in the queue.")
-        self.open_btn = button(q_btn_row, "Open output folder", self.open_output,
-                               "Opens the folder of the selected row, or of the last summary.")
+        self.notes_btn = button(q_btn_row, "Open notes", self.open_notes,
+                                "Opens the notes of the selected row, or the last ones, in your browser.\n"
+                                "Double-clicking a finished row does the same.")
+        self.copy_notes_btn = button(q_btn_row, "Copy notes", self.copy_notes,
+                                     "Copies the notes of the selected row, or the last ones, to the clipboard.")
+        self.open_btn = button(q_btn_row, "Show in folder", self.open_output,
+                               "Shows the file of the selected row, or of the last summary.")
+        self._menu_button(q_btn_row, "More \u25be", "Copy links, remove, clear, run again, retry.", (
+            ("Copy selected links", self.copy_selected_sources),
+            ("Remove selected", self.remove_selected),
+            ("Clear the queue", self.clear_queue),
+            None,
+            ("Summarise selected again (Toggle Force)", self.toggle_force_selected),
+            ("Retry failed", self.retry_failed)), side="left")
+        self.notes_btn.config(state="disabled")
+        self.copy_notes_btn.config(state="disabled")
         self.open_btn.config(state="disabled")
+        self.queue_list.bind("<Double-Button-1>", lambda _e: self.open_notes())
 
         tools = tk.Frame(frm)
         tools.pack(fill="x", pady=(0, 6))
@@ -135,14 +190,24 @@ class App(tk.Tk):
 
         tk.Label(
             frm,
-            text="Tip: a [DUPLICATE] row was already summarized before and will be skipped "
-                 "unless you select it and click 'Toggle Force'.",
+            text="A [DUPLICATE] row is skipped unless you right-click it and pick 'Toggle Force'.",
             fg="#555555",
         ).pack(anchor="w", pady=(0, 4))
 
         self.log = scrolledtext.ScrolledText(frm, height=14, state="disabled")
         self.log.pack(fill="both", expand=True)
         themes.apply(self)
+
+    def _menu_button(self, parent, text, tip, entries, **pack):
+        """A button that opens a small menu. None in `entries` draws a line."""
+        menu = tk.Menu(self, tearoff=0)
+        for entry in entries:
+            if entry:
+                menu.add_command(label=entry[0], command=entry[1])
+            else:
+                menu.add_separator()
+        b = button(parent, text, lambda: menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height()), tip, **pack)
+        return b
 
     # -- queue management -----------------------------------------------
 
@@ -187,7 +252,8 @@ class App(tk.Tk):
         self._queue_sources(self._parse_sources(raw))
 
     def _queue_sources(self, sources):
-        existing = {it["source"] for it in self.queue_items}
+        # A link is skipped only while it is already waiting with the settings shown in the window.
+        existing = {it["source"] for it in self.queue_items if not it.get("choices") and it["status"] not in ("done", "failed")}
         new_items = []
         for s in sources:
             if s in existing:
@@ -278,7 +344,8 @@ class App(tk.Tk):
             del self.queue_items[idx]
         except ValueError:
             idx = len(self.queue_items)
-        existing = {it["source"] for it in self.queue_items}
+        # A link is skipped only while it is already waiting with the settings shown in the window.
+        existing = {it["source"] for it in self.queue_items if not it.get("choices") and it["status"] not in ("done", "failed")}
         new_items = []
         for e in expanded:
             s = e["source"]
@@ -301,8 +368,8 @@ class App(tk.Tk):
             meta_id = meta_extractor = None
             if gvs.is_url(source) and not is_youtube:
                 _dur, _title, meta_id, meta_extractor, _ch, _pt, _pid = gvs.url_metadata(source)
-            key = gvs.cache_key_for(source, is_youtube, yt_url, meta_id, meta_extractor)
-            cached = gvs.find_cached(cache_dir, key)
+            item["base_key"] = gvs.cache_key_for(source, is_youtube, yt_url, meta_id, meta_extractor)
+            cached = self._saved_for(item, cache_dir)
         except Exception:
             cached = None
         if cached:
@@ -310,6 +377,82 @@ class App(tk.Tk):
             item["dup_info"] = cached.get("timestamp", "?")
         else:
             item["status"] = "pending"
+
+    def _keep_one_format(self, clicked):
+        if not any(var.get() for var in self.format_vars.values()):
+            self.format_vars[clicked].set(True)
+            self.log_line("At least one file type is needed.")
+
+    def _choices(self):
+        """What the window shows now. Read on the window's thread only."""
+        back = lambda table, var: next(k for k, v in table.items() if v == var.get())
+        return {"template": self.subject_var.get(), "extra": self.extra_var.get(), "language": self.language_var.get(),
+                "style": back(modes.STYLES, self.style_var), "web": back(modes.WEB, self.web_var),
+                "formats": [f for f, var in self.format_vars.items() if var.get()]}
+
+    @staticmethod
+    def _job(c):
+        return {"TEMPLATE": c["template"], "EXTRA_INSTRUCTIONS": c["extra"], "STYLE": c["style"], "WEB": c["web"],
+                "FORMATS": c["formats"]}
+
+    def apply_to_selected(self):
+        """The selected videos keep what the window shows now, whatever is chosen afterwards."""
+        rows = self.queue_list.curselection()
+        if not rows:
+            self.log_line("Select one or more videos in the queue first. Videos without their own settings use what is shown.")
+            return
+        for i in rows:
+            item = self.queue_items[i]
+            item["choices"] = self._choices()
+            if item["status"] in ("done", "skipped", "failed"):
+                item["status"] = "pending"
+        self._recheck_duplicates()
+
+    def _apply_choices(self):
+        """Puts what the window shows into effect for the run that is starting."""
+        self._wanted = self._choices()
+
+    def save_defaults(self):
+        c = self._choices()
+        modes.save_settings({"style": c["style"], "web": c["web"], "subject": c["template"], "language": c["language"],
+                             "extra": c["extra"], "formats": c["formats"]})
+        self.log_line("Saved. These choices are now your default.")
+
+    def forget_auto(self):
+        modes.forget_learned()
+        self.log_line("Auto's learned choices were cleared.")
+
+    def apply_to_all(self):
+        """The whole queue uses what the window shows: single videos' own settings are dropped."""
+        if not self.queue_items:
+            self.log_line("The queue is empty.")
+            return
+        for item in self.queue_items:
+            item.pop("choices", None)
+            if item["status"] in ("done", "skipped", "failed"):
+                item["status"] = "pending"
+        self._recheck_duplicates()
+        self.log_line("All videos in the queue now use the settings shown above.")
+
+    def _saved_for(self, item, cache_dir):
+        """The saved result for this video as currently asked for (subject, instructions, language), if any."""
+        c = item.get("choices") or self._wanted
+        suffix = gvs.variant_suffix(c["language"], c["template"], c["extra"], c["style"], c["web"])
+        return gvs.find_cached(cache_dir, item["base_key"] + suffix)
+
+    def _recheck_duplicates(self, *_):
+        """Subject or instructions changed: rows marked as already done may not be, and the other way round."""
+        self._wanted = self._choices()
+        if self.running:
+            return
+        cache_dir = Path(gvs.load_config(APP_DIR).get("cache_dir") or gvs.DEFAULT_CACHE_DIR)
+        for item in self.queue_items:
+            if item["status"] not in ("pending", "duplicate") or "base_key" not in item or item["force"]:
+                continue
+            cached = self._saved_for(item, cache_dir)
+            item["status"] = "duplicate" if cached else "pending"
+            item["dup_info"] = cached.get("timestamp", "?") if cached else None
+        self.refresh_queue_listbox()
 
     def refresh_queue_listbox(self):
         selection = set(self.queue_list.curselection())
@@ -324,11 +467,18 @@ class App(tk.Tk):
         label = STATUS_LABELS.get(item["status"], item["status"])
         force_tag = " (FORCE)" if item["force"] else ""
         extra = ""
-        if item["status"] == "duplicate" and item.get("dup_info"):
-            extra = f"  -- summarized {item['dup_info']}"
+        if item["status"] == "processing" and item.get("stage"):
+            extra = f"  -- {item['stage']}..."
+        elif item["status"] == "duplicate" and item.get("dup_info"):
+            extra = f"  -- summarized {local_time(item['dup_info'])}"
         elif item["status"] == "failed" and item.get("error"):
-            extra = f"  -- {item['error'][:70]}"
-        return f"{label} {item['source']}{force_tag}{extra}"
+            extra = f"  -- {gvs.plain_error(item['error'])[:90]}"
+        own = ""
+        if c := item.get("choices"):
+            parts = [c["template"], modes.STYLES[c["style"]], c["language"],
+                     "web " + modes.WEB[c["web"]].lower() if c["web"] != "off" else "", "+".join(c["formats"])]
+            own = f"  [{', '.join(p for p in parts if p)}]"
+        return f"{label} {item['source']}{force_tag}{own}{extra}"
 
     def remove_selected(self):
         if self.running:
@@ -401,16 +551,19 @@ class App(tk.Tk):
         runnable = [it for it in self.queue_items if it["status"] in ("pending", "duplicate")]
         if not runnable:
             messagebox.showwarning("Nothing to run", "Add at least one link or file to the queue first "
-                                                       "(duplicates need 'Toggle Force' if you want them re-run).")
+                                                       "(duplicates need 'Toggle Force', in More or on right-click, to run again).")
             return
         if not gvs.discover_api_keys():
             messagebox.showinfo("API key needed", "Add your Google AI API key first.")
             self.open_keys()
             return
-        gvs.TEMPLATE, gvs.EXTRA_INSTRUCTIONS = self.subject_var.get(), self.extra_var.get()
+        self._apply_choices()
+        self._run_choices = self._wanted
         self.running = True
         self.start_btn.config(state="disabled")
         self.open_btn.config(state="disabled")
+        self.notes_btn.config(state="disabled")
+        self.copy_notes_btn.config(state="disabled")
         self.last_output = None
         threading.Thread(target=self._run_queue, args=(runnable,), daemon=True).start()
 
@@ -420,7 +573,6 @@ class App(tk.Tk):
             config = gvs.load_config(script_dir)
             cache_dir = Path(config.get("cache_dir") or gvs.DEFAULT_CACHE_DIR)
             cache_dir.mkdir(parents=True, exist_ok=True)
-            language = config.get("language") or "English"
             out_dir = Path(config.get("out_dir")).resolve() if config.get("out_dir") else None
             forced_model = config.get("model")
             problem = gvs.use_cookie_config(config)
@@ -432,6 +584,10 @@ class App(tk.Tk):
             live = rotator.live_keys()
             self.after(0, self.log_line, f"{live} of {len(keys)} API keys usable.")
             models = [forced_model] if forced_model else gvs.discover_models(rotator.cursor(), gvs.PRO_FALLBACK_CHAIN + gvs.MODEL_FALLBACK_CHAIN)
+
+            left = gvs.videos_left_text(rotator, models)
+            if left:
+                self.after(0, self.log_line, left)
 
             n_workers = max(1, min(live, len(items), 6))
             work_q = queue.Queue()
@@ -454,15 +610,21 @@ class App(tk.Tk):
                         item["status"] = "processing"
                         self.after(0, self.refresh_queue_listbox)
                         usage = gvs.UsageTracker()
+
+                        def show_stage(name, item=item):
+                            item["stage"] = name
+                            self.after(0, self.refresh_queue_listbox)
+                        gvs.on_stage(show_stage)
+                        choices = item.get("choices") or self._run_choices
+                        gvs.use_choices(self._job(choices))
                         try:
-                            with contextlib.redirect_stdout(_LogWriter(self)):
-                                md_path, was_skipped = gvs.process_one(
-                                    cursor, source, models, out_dir, tmp_dir, cache_dir, script_dir,
-                                    language, item["force"], usage, None,
-                                    forced_channel=item.get("channel"),
-                                    forced_playlist_title=item.get("playlist_title"),
-                                    forced_playlist_id=item.get("playlist_id"),
-                                )
+                            md_path, was_skipped = gvs.process_one(
+                                cursor, source, models, out_dir, tmp_dir, cache_dir, script_dir,
+                                choices["language"], item["force"], usage, None,
+                                forced_channel=item.get("channel"),
+                                forced_playlist_title=item.get("playlist_title"),
+                                forced_playlist_id=item.get("playlist_id"),
+                            )
                             item["status"] = "skipped" if was_skipped else "done"
                             item["result_path"] = str(md_path) if md_path else None
                             with counts_lock:
@@ -470,12 +632,15 @@ class App(tk.Tk):
                             if md_path:
                                 self.last_output = md_path
                                 self.after(0, self.open_btn.config, {"state": "normal"})
+                                self.after(0, self.notes_btn.config, {"state": "normal"})
+                                self.after(0, self.copy_notes_btn.config, {"state": "normal"})
                         except Exception as e:
                             item["status"] = "failed"
                             item["error"] = str(e)
                             with counts_lock:
                                 counts["fail"] += 1
-                            self.after(0, self.log_line, f"ERROR ({source}): {e}")
+                            self.after(0, self.log_line, f"ERROR ({source}): {gvs.plain_error(e)}")
+                            self.after(0, self.log_line, f"  Details: {str(e)[:300]}")
                             try:
                                 gvs.append_history_entry(cache_dir, {
                                     "timestamp": gvs.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -490,7 +655,7 @@ class App(tk.Tk):
                         self.after(0, self.refresh_queue_listbox)
 
             threads = [threading.Thread(target=worker, args=(w,), daemon=True) for w in range(n_workers)]
-            with gvs.housekeeping.RunLock(cache_dir):
+            with gvs.housekeeping.RunLock(cache_dir), contextlib.redirect_stdout(_LogWriter(self)):
                 for t in threads:
                     t.start()
                 for t in threads:
@@ -508,6 +673,42 @@ class App(tk.Tk):
         finally:
             self.running = False
             self.after(0, self.start_btn.config, {"state": "normal"})
+
+    def _notes_target(self):
+        """The selected row's notes, or the last ones made."""
+        sel = self.queue_list.curselection()
+        if not sel:
+            return self.last_output
+        return next((self.queue_items[i].get("result_path") for i in sel
+                     if i < len(self.queue_items) and self.queue_items[i].get("result_path")), None)
+
+    def copy_notes(self):
+        target = self._notes_target()
+        if not target:
+            self.log_line("No notes to copy yet.")
+            return
+        try:
+            text = exports.plain_notes(gvs.notes_source(target, self._folders()[0]))
+        except OSError as e:
+            messagebox.showerror("Could not copy the notes", str(e))
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update()  # Tk drops clipboard contents on app-focus-loss unless flushed now
+        self.log_line("Notes copied to the clipboard.")
+
+    def open_notes(self):
+        target = self._notes_target()
+        if not target:
+            self.log_line("No notes to open yet.")
+            return
+        try:
+            page = notes_html.ensure(target)
+            if not page.is_file():
+                raise FileNotFoundError(f"{page} has been moved or deleted. Look in the Library.")
+            open_path(page)
+        except Exception as e:
+            messagebox.showerror("Could not open the notes", str(e))
 
     def open_output(self):
         # Prefer the queue row(s) the user has selected -- "last finished" is
