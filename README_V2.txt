@@ -14,6 +14,17 @@ SETUP
    (winget install ffmpeg, or from ffmpeg.org). Everything else works
    without it.
 
+NEW (12 December 2026)
+- Subjects: every summary now follows a playbook chosen from what is in the video (trading, engineering, medicine,
+  beauty, film, astrology, sports and more, one file each in templates/). Edit them, or add your own file.
+  To force one: --template "Sports". To steer it: --instructions "focus on the recipe".
+- "summaries/_Newest first": every summary from every channel, named by date and time. Click the Name column once to
+  put the newest on top. Each channel folder's "Date modified" also matches its newest summary.
+- Tracking parts of links (such as everything after ? on Instagram) are removed.
+- Videos this tool downloads are deleted when a batch or queue finishes. Your own video files are never touched.
+- API keys can also be stored encrypted by the tool (the button for this is coming with the new window design).
+- Self-check: python -m unittest discover tests
+
 USE
 - Drag one or more video files onto RUN_VIDEO_SUMMARY_V2.bat, OR
 - Double-click RUN_VIDEO_SUMMARY_GUI.bat for a small window: paste a URL

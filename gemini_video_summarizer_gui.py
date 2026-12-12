@@ -108,8 +108,7 @@ class App(tk.Tk):
         # Ctrl/Shift-click to multi-select several files within one folder.
         paths = filedialog.askopenfilenames(title="Choose one or more video files")
         if paths:
-            self.source_var.set("\n".join(paths))
-            self.add_to_queue()
+            self._queue_sources(list(paths))
 
     def browse_folder(self):
         folder = filedialog.askdirectory(title="Choose a folder of videos")
@@ -122,21 +121,28 @@ class App(tk.Tk):
         if not vids:
             messagebox.showinfo("No videos found", f"No video files found directly in:\n{folder}")
             return
-        self.source_var.set("\n".join(vids))
-        self.add_to_queue()
+        self._queue_sources(vids)
 
     def _parse_sources(self, raw):
-        parts = re.split(r"[\n,]+", raw)
-        return [p.strip() for p in parts if p.strip()]
+        sources = []
+        for line in raw.splitlines():
+            line = line.strip().strip('"')
+            if not line:
+                continue
+            # A file name may contain commas, so an existing file is never split.
+            parts = [line] if os.path.isfile(line) else line.split(",")
+            sources += [gvs.clean_url(p) for p in parts if p.strip()]
+        return sources
 
     def add_to_queue(self):
         raw = self.source_var.get().strip()
         if not raw:
             messagebox.showwarning("No source", "Enter one or more video file paths or URLs first.")
             return
-        sources = self._parse_sources(raw)
         self.source_var.set("")
+        self._queue_sources(self._parse_sources(raw))
 
+    def _queue_sources(self, sources):
         existing = {it["source"] for it in self.queue_items}
         new_items = []
         for s in sources:
@@ -335,8 +341,7 @@ class App(tk.Tk):
             messagebox.showwarning("Nothing to run", "Add at least one link or file to the queue first "
                                                        "(duplicates need 'Toggle Force' if you want them re-run).")
             return
-        api_key = os.environ.get("GEMINI_API_KEY")
-        if not api_key:
+        if not gvs.discover_api_keys():
             messagebox.showerror("Missing API key", 'GEMINI_API_KEY is missing. Run: setx GEMINI_API_KEY "YOUR_API_KEY"')
             return
         self.running = True
@@ -354,14 +359,17 @@ class App(tk.Tk):
             language = config.get("language") or "English"
             out_dir = Path(config.get("out_dir")).resolve() if config.get("out_dir") else None
             forced_model = config.get("model")
+            problem = gvs.use_cookie_config(config)
+            if problem:
+                self.after(0, self.log_line, problem)
 
             keys = gvs.discover_api_keys()
             rotator = gvs.KeyRotator(keys, cache_dir)
-            if len(keys) > 1:
-                self.after(0, self.log_line, f"{len(keys)} API keys configured; will run up to {len(keys)} videos in parallel.")
+            live = rotator.live_keys()
+            self.after(0, self.log_line, f"{live} of {len(keys)} API keys usable.")
             models = [forced_model] if forced_model else gvs.discover_models(rotator.cursor(), gvs.PRO_FALLBACK_CHAIN + gvs.MODEL_FALLBACK_CHAIN)
 
-            n_workers = max(1, min(len(keys), len(items)))
+            n_workers = max(1, min(live, len(items), 6))
             work_q = queue.Queue()
             for item in items:
                 work_q.put(item)
@@ -371,7 +379,7 @@ class App(tk.Tk):
 
             def worker(worker_id):
                 cursor = rotator.cursor(start=worker_id)
-                with tempfile.TemporaryDirectory(prefix=f"gvs_gui_{worker_id}_") as tmp:
+                with tempfile.TemporaryDirectory(prefix=f"gvs_gui_{worker_id}_", ignore_cleanup_errors=True) as tmp:
                     tmp_dir = Path(tmp)
                     while True:
                         try:
@@ -418,10 +426,14 @@ class App(tk.Tk):
                         self.after(0, self.refresh_queue_listbox)
 
             threads = [threading.Thread(target=worker, args=(w,), daemon=True) for w in range(n_workers)]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
+            with gvs.housekeeping.RunLock(cache_dir):
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+            cleaned = gvs.cleanup_after_batch(cache_dir)
+            if cleaned:
+                self.after(0, self.log_line, cleaned)
 
             self.after(0, self.log_line, f"Queue done — {counts['ok']} succeeded, {counts['fail']} failed.")
             if winsound:

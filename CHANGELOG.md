@@ -12,6 +12,21 @@ in the `_v2` files and new companions.
 
 ---
 
+## 12 December 2026
+
+- Subject playbooks (templates/) replace the fixed 14-section prompt; Auto mode picks by what the video contains.
+  --template and --instructions added.
+- summaries/_Newest first (hard links) and channel-folder dates; links are stripped of tracking identifiers.
+- Downloaded videos and leftover temp folders are deleted after each batch (text checkpoints are kept).
+- Faster: keys and models that cannot answer are skipped instead of retried with long sleeps; a refused video
+  stops after two keys; image/music models are no longer tried; downloads capped at 720p; shorter upload polling;
+  command line runs up to 4 videos in parallel by default. Daily quota counted from Google's reset time.
+- The window now uses the cookies_from_browser setting (members-only videos).
+- Keys can be read from an encrypted store (keystore.py); its window is not built yet.
+- Fixed: a rate-limit error could force a low-resolution retry; the long-video merge tried the least-proven models
+  first; queued file names containing commas were split.
+
+
 ## File inventory
 
 | File | Purpose |

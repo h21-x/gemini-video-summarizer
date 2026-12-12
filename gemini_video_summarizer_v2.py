@@ -12,6 +12,11 @@ except Exception:
 from google import genai
 from google.genai import types
 
+import housekeeping
+import keystore
+import prompting
+from links import clean_url
+
 # Windows consoles (and non-console hosts like redirected pipes or Task
 # Scheduler) sometimes give Python's stdout/stderr an 'ascii' or legacy
 # code-page encoding. Any print() of an API error, video title, or filename
@@ -106,21 +111,18 @@ PRICING = {
 # A model not listed here is treated as "unknown headroom" (never blocks
 # proactive key selection on data we don't actually have).
 RATE_LIMITS = {
-    "gemini-3.8-flash": {"rpm": 10, "tpm": 250_000, "rpd": 250},
-    "gemini-3.7-flash": {"rpm": 10, "tpm": 250_000, "rpd": 250},
-    "gemini-3.6-flash": {"rpm": 10, "tpm": 250_000, "rpd": 250},
-    "gemini-3.5-flash": {"rpm": 10, "tpm": 250_000, "rpd": 250},
+    "gemini-3.8-flash": {"rpm": 5, "tpm": 250_000, "rpd": 20},
+    "gemini-3.7-flash": {"rpm": 5, "tpm": 250_000, "rpd": 20},
+    "gemini-3.6-flash": {"rpm": 5, "tpm": 250_000, "rpd": 20},
+    "gemini-3.5-flash": {"rpm": 5, "tpm": 250_000, "rpd": 20},
     "gemini-3.5-flash-lite": {"rpm": 15, "tpm": 250_000, "rpd": 1000},
 }
 
-CATEGORIES = [
-    "Trading & Finance",
-    "Tech & Programming",
-    "Tutorial",
-    "News & Commentary",
-    "Entertainment",
-    "Other",
-]
+# Longest the tool will sit waiting for a per-minute limit before it uses another model instead.
+MAX_LIMIT_WAIT_SEC = 65
+
+# Every subject has a playbook file in templates/; its name is the category.
+CATEGORIES = prompting.category_names()
 
 DEFAULT_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GeminiVideoSummarizer"
 
@@ -128,78 +130,22 @@ DEFAULT_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Ge
 # usage_ledger.json -- only matters once the GUI's parallel workers (see
 # KeyRotator/KeyCursor below) can hit these from more than one thread.
 _IO_LOCK = threading.Lock()
+_PICK_LOCK = threading.Lock()
 
-SECTIONS_BLOCK = r"""# 1. Executive Summary
-# 2. Full Chronological Summary
-Cover the entire video with HH:MM:SS timestamps.
-# 3. Key Concepts
-# 4. Technical Details
-Capture algorithms, parameters, settings, formulas, code, tools, APIs and procedures.
-# 5. Important Numbers / Parameters / Settings
-Table: Timestamp | Item | Value | Context
-# 6. Visual Information
-Capture important information shown on screen.
-# 7. Step-by-Step Procedures
-# 8. Claims and Evidence
-Table: Timestamp | Claim | Evidence provided | Confidence
-# 9. Unclear / Unverified Claims
-Do not fact-check externally unless asked.
-# 10. Actionable Takeaways
-# 11. Relevance / Useful Information
-Identify useful information for technical research or any development,
-without forcing relevance.
-# 12. Final Condensed Summary
-# 13. Speakers
-If more than one person speaks, identify each as Speaker 1, Speaker 2, etc.
-(or by name if stated or shown on-screen), with an approximate share of the
-video they speak in and their apparent role. Where clear, tag speaker
-attribution inline in the Full Chronological Summary and Claims and Evidence
-sections (e.g. "[Speaker 1]"). If there is only one speaker, or none (e.g.
-music/silent), write "N/A".
-# 14. Risk Flags
-For financial or trading-strategy content, flag unrealistic return/profit
-claims, missing risk disclosure, backtest/curve-fitting language, and
-survivorship-bias framing, citing the specific claim and timestamp. For
-non-financial videos, write "N/A"."""
+# Set per run by the GUI (subject dropdown / instructions box) or the command line (--template / --instructions).
+TEMPLATE = prompting.AUTO
+EXTRA_INSTRUCTIONS = ""
 
-HEADER_BLOCK_INSTRUCTIONS = r"""At the very first lines of your response, output exactly, each on its own line:
-TITLE: <a short, accurate title for this video, max 12 words>
-CATEGORY: <exactly one of: """ + ", ".join(CATEGORIES) + r"""> (pick the single best fit)
-TAGS: <3 to 6 short, comma-separated topic keywords>
-Then a blank line, then continue with the sections below."""
 
-PROMPT_TEMPLATE = r"""
-""" + HEADER_BLOCK_INSTRUCTIONS + r"""
+def build_prompt(source_context: str, language: str) -> str:
+    return "\n\n".join(x for x in (
+        prompting.header_block(TEMPLATE),
+        "Analyze the ENTIRE uploaded video: the audio and everything important on screen, not only the transcript."
+        + source_context.rstrip(),
+        prompting.report_structure(TEMPLATE, EXTRA_INSTRUCTIONS),
+        prompting.RULES + _language_line(language),
+    ) if x)
 
-Analyze the ENTIRE uploaded video, including audio and important visual
-information. Do not summarize only the transcript.
-{source_context}
-Produce:
-{sections}
-
-Rules:
-- Cover the entire video from start to end, including the very last moments.
-- Do not add generic filler, restate the same point across multiple
-  sections, or write boilerplate transition sentences -- for any video, not
-  only short-form ones.
-- If this is a short-form video (e.g. a YouTube Short, Reel, or a clip under
-  roughly 3 minutes), keep every section concise and do not pad tables or
-  lists to look complete — write "N/A" or one short line where a section
-  genuinely does not apply.
-- Never invent facts, timestamps, settings or conclusions.
-- Distinguish EXPLICITLY STATED, VISUALLY OBSERVED and INFERENCE.
-- Say "unclear" instead of guessing.
-- Quote exact numbers, formulas, parameter values and settings verbatim --
-  do not paraphrase or round them.
-- If a spoken number or claim conflicts with what is shown on screen, report
-  both and flag the discrepancy explicitly rather than picking one.
-- Report claims -- especially performance/return claims in financial or
-  trading content -- exactly as stated, without adopting promotional
-  language; describe them as claims, not as verified fact.
-- Preserve important terminology, numbers, formulas, settings, code and examples.
-- Pay special attention to charts, code, tables, demonstrations, UI and diagrams.
-- Before answering, verify that the whole video was covered, start to finish.
-{language_line}"""
 
 CHUNK_NOTES_PROMPT_TEMPLATE = r"""
 This is part {idx} of {total} of a longer video. This clip corresponds to the
@@ -211,6 +157,8 @@ content. This is a working note, not a polished report — it will be merged
 with the other parts later, so do not write an executive summary or a final
 condensed summary here.
 
+What matters depends on the subject. Use these playbooks to decide what detail to record:
+{playbooks}
 Cover, for this clip only:
 - Key concepts discussed.
 - Technical details: algorithms, parameters, settings, formulas, code, tools, APIs, procedures.
@@ -243,10 +191,9 @@ lists/tables that continue across parts into single continuous ones. Preserve
 every timestamp, number, formula, setting and claim exactly as given below —
 never invent anything beyond what appears in the notes.
 
-""" + HEADER_BLOCK_INSTRUCTIONS + r"""
+{header}
 
-Produce:
-{sections}
+{structure}
 
 Rules:
 - Never invent facts, timestamps, settings or conclusions beyond the notes below.
@@ -448,25 +395,8 @@ def parse_quota_error(e):
 
 
 def discover_api_keys():
-    """Scans GEMINI_API_KEY, GEMINI_API_KEY_2, GEMINI_API_KEY_3, ... with no
-    upper bound -- stops at the first missing number, so newly added keys
-    are picked up automatically on the next run as long as the numbering
-    stays contiguous (no gaps)."""
-    # 2026-10-03: no longer stops at the first numbering gap (GEMINI_API_KEY_9 with no _8 was silently ignored).
-    # Reads GEMINI_API_KEY and every GEMINI_API_KEY_<n>, in numeric order, skipping blanks and exact duplicates.
-    found = []
-    first = os.environ.get("GEMINI_API_KEY")
-    if first:
-        found.append((1, first))
-    for name, val in os.environ.items():
-        m = re.fullmatch(r"GEMINI_API_KEY_(\d+)", name)
-        if m and val:
-            found.append((int(m.group(1)), val))
-    keys = []
-    for _, k in sorted(found, key=lambda t: t[0]):
-        if k not in keys:
-            keys.append(k)
-    return keys
+    """GEMINI_API_KEY, GEMINI_API_KEY_<n> from the environment, then the keys added in the GUI. No duplicates."""
+    return keystore.all_keys()
 
 
 def _next_quota_reset():
@@ -523,7 +453,24 @@ class UsageLedger:
         self._fps = []
         self._inflight = {}                      # (key fingerprint, model) -> start times of requests still running
         self._inflight_lock = threading.Lock()
+        self._cooling = {}                       # (key fingerprint or "*", model) -> time it may be used again
+        self._gone = set()                       # models Google says do not exist
         self._data = self._load()
+
+    def cool(self, key_idx, model, seconds: float):
+        """Leave this key (None: every key) alone for this model for a while."""
+        who = "*" if key_idx is None else self._fp(key_idx)
+        self._cooling[(who, model)] = max(self._cooling.get((who, model), 0), time.time() + seconds)
+
+    def mark_model_gone(self, model: str):
+        self._gone.add(model)
+
+    def wait_for(self, key_idx: int, model: str):
+        """Seconds until this key can be asked for this model; 0 if now; None if it cannot be used at all today."""
+        if model in self._gone or self.effectively_dead(key_idx, model):
+            return None
+        until = max(self._cooling.get((self._fp(key_idx), model), 0), self._cooling.get(("*", model), 0))
+        return max(0.0, until - time.time())
 
     # 2026-10-03: in-flight tracking. With parallel workers every worker used to see the SAME "best" key (usage is only recorded
     # when a request FINISHES), so they all hit it at once and tripped the per-minute limit. A key now counts as busy while one of
@@ -678,7 +625,8 @@ class UsageLedger:
             entries = list(self._entries(key_idx, model))
         now = time.time()
         last_min = [e for e in entries if now - e[0] <= 60]
-        last_day = [e for e in entries if now - e[0] <= 86400]
+        day_start = (_next_quota_reset() - timedelta(days=1)).timestamp()
+        last_day = [e for e in entries if e[0] >= day_start]
         busy = self.inflight(key_idx, model)
         if busy >= 1:
             return False                       # one of our own requests is already running on this key: use an idle key
@@ -734,6 +682,12 @@ class KeyRotator:
         self.clients = [genai.Client(api_key=k, http_options=http_options) for k in keys]
         self.ledger = UsageLedger(cache_dir / "usage_ledger.json")
         self.ledger.set_keys(keys)
+        dead = len(keys) - self.live_keys()
+        if dead:
+            print(f"Note: {dead} of {len(keys)} API keys are disabled or invalid and will be skipped.")
+
+    def live_keys(self) -> int:
+        return sum(1 for i in range(len(self.keys)) if not self.ledger.is_key_dead(i))
 
     def cursor(self, start: int = 0):
         return KeyCursor(self, start)
@@ -758,28 +712,26 @@ class KeyCursor:
     def record_usage(self, model: str, tokens: int):
         self.rotator.ledger.record(self.idx, model, tokens)
 
-    def pick_available(self, model: str):
-        """Usage-aware selection: prefer a key with confirmed headroom for
-        `model`; among ties, round-robin from the current index; if none
-        have headroom, pick whichever frees up soonest rather than stalling."""
-        if self.n == 1:
-            return
+    def keys(self):
+        return range(self.n)
+
+    def pick_available(self, model: str, reserve: bool = True):
+        """Best key for `model` right now: usable first, then spare quota, then the fewest of our own requests in
+        flight, then the current key and round-robin from it."""
         led = self.rotator.ledger
-        order = [(self.idx + i) % self.n for i in range(self.n)]
-        for i in order:
-            if led.has_headroom(i, model) is not False:
-                if i != self.idx:
-                    print(f"  Switching to key #{i + 1} (more headroom for {model}).")
-                self.idx = i
+
+        def rank(step):
+            i = (self.idx + step) % self.n
+            wait = led.wait_for(i, model)
+            return (wait is None, wait or 0, led.has_headroom(i, model) is False, led.inflight(i, model), step)
+
+        with _PICK_LOCK:  # parallel workers must not all choose the same key
+            best = (self.idx + min(range(self.n), key=rank)) % self.n
+            if best != self.idx:
+                print(f"  Using key #{best + 1} for {model}.")
+            self.idx = best
+            if reserve:
                 led.reserve(self.idx, model)
-                return
-        # nothing idle: take the key with the fewest of our requests in flight, then the one that frees up soonest
-        usable = [i for i in order if not led.effectively_dead(i, model)] or order
-        best = min(usable, key=lambda i: (led.inflight(i, model), led.oldest_expiry(i, model)))
-        if best != self.idx:
-            print(f"  All keys busy or near limit for {model}; switching to key #{best + 1}.")
-        self.idx = best
-        led.reserve(self.idx, model)
 
     def rotate(self):
         self.idx = (self.idx + 1) % self.n
@@ -793,6 +745,9 @@ class _FixedCursor:
 
     n = 1
 
+    def keys(self):
+        return (self.idx,)
+
     def __init__(self, rotator: KeyRotator, key_idx: int):
         self.rotator = rotator
         self.idx = key_idx
@@ -804,124 +759,106 @@ class _FixedCursor:
     def rotate(self):
         return self.client
 
-    def pick_available(self, model):
-        pass
+    def pick_available(self, model, reserve: bool = True):
+        if reserve:
+            self.rotator.ledger.reserve(self.idx, model)
 
     def record_usage(self, model, tokens):
         self.rotator.ledger.record(self.idx, model, tokens)
 
 
-def call_with_retries(cursor, method_path, *args, attempts=3, backoff=5, rate_model=None, **kwargs):
-    """Resolves `method_path` (e.g. 'files.upload', 'models.generate_content')
-    against cursor.client fresh on every attempt, so a key rotation takes
-    effect immediately. `cursor.n == 1` (a _FixedCursor, or a rotator with
-    only one key) means "pinned" -- never rotates, just retries with
-    backoff on the same key, matching the original single-key behavior
-    exactly. `rate_model`, when given and more than one key exists, checks
-    the usage ledger BEFORE the first attempt so the call starts on a key
-    that actually has headroom instead of reacting only after a 429.
+class VideoUnavailable(RuntimeError):
+    """The video itself is refused (private, members-only, removed): no model or key will change that."""
 
-    On an actual 429, the error body is parsed for Google's own quota
-    metric/value/retryDelay (parse_quota_error) so the ledger learns the
-    real limit instead of trusting a possibly-stale guess. A confirmed
-    PER-DAY violation marks that exact key+model dead until the quota
-    resets, so it is never retried again this run (or later today) --
-    without this, exhausting two keys on one model meant every subsequent
-    call still burned a full rotation cycle re-discovering both were dead."""
-    def _all_dead():
-        return (rate_model and cursor.n > 1
-                and all(cursor.rotator.ledger.effectively_dead(k, rate_model) for k in range(cursor.n)))
 
-    if rate_model and cursor.n > 1:
-        cursor.pick_available(rate_model)
-        if _all_dead():
-            raise RuntimeError(
-                f"All {cursor.n} configured API keys are unusable for {rate_model} right now "
-                f"(each is either out of daily quota or has invalid/disabled credentials) -- "
-                f"not spending API calls proving that again; check the dead keys and/or wait "
-                f"for the daily quota reset (midnight Pacific)."
-            )
-    last = None
-    denied_keys = set()
-    retry_delay_hint = None
-    transient_wait_total = 0.0
-    # 60s, not 5 min: a 503 ("high demand") on gemini-3.8-flash is a
-    # Google-side capacity issue that key rotation can't fix (every key
-    # hits the same overloaded model), and MODEL_FALLBACK_CHAIN's next
-    # entries (3.7-flash, 3.6-flash, ...) are the SAME model family, not a
-    # quality downgrade -- so failing over fast to a less-congested recent
-    # Flash model beats sitting on a congested one for minutes at a time.
-    TRANSIENT_WAIT_BUDGET = 60
-    rotations_allowed = 1 if cursor.n == 1 else cursor.n
-    max_attempts = attempts * rotations_allowed
-    for i in range(max_attempts):
+def order_models(cursor, models):
+    """Preference order, but models that can be asked right now go first, so nothing waits on a used-up one."""
+    led = cursor.rotator.ledger
+
+    def rank(model):
+        usable = [(i, w) for i in cursor.keys() for w in [led.wait_for(i, model)] if w is not None]
+        if not usable:
+            return 3
+        if any(w == 0 and led.has_headroom(i, model) is not False for i, w in usable):
+            return 0
+        return 1 if any(w == 0 for _, w in usable) else 2
+
+    return sorted(models, key=rank)
+
+
+def call_with_retries(cursor, method_path, *args, rate_model=None, **kwargs):
+    """Runs cursor.client.<method_path> on the best key, moving to another key as soon as one refuses.
+
+    A per-minute limit rests that key for the time Google asks; a per-day limit rests it until the reset; a rejected
+    key is skipped; a model that does not exist is dropped. When no key can serve this model within
+    MAX_LIMIT_WAIT_SEC, it raises at once so the caller can use the next model."""
+    led = cursor.rotator.ledger
+    model = rate_model if method_path == "models.generate_content" else None  # uploads have no per-model quota
+    denied_keys, failures, transient = set(), 0, 0
+    max_failures = max(3, cursor.n * 2)
+    while True:
+        if model:
+            waits = [w for w in (led.wait_for(i, model) for i in cursor.keys()) if w is not None]
+            if not waits:
+                raise RuntimeError(f"{model}: no usable key (daily quota used up, or keys disabled).")
+            if min(waits) > MAX_LIMIT_WAIT_SEC:
+                raise RuntimeError(f"{model}: every key is resting on a rate limit for {min(waits):.0f}s.")
+            if min(waits) > 0:
+                print(f"  Waiting {min(waits):.0f}s for the {model} rate limit...")
+                time.sleep(min(waits))
+            cursor.pick_available(model)
+        elif rate_model:
+            cursor.pick_available(rate_model, reserve=False)  # an upload fixes the key for the summary that follows
         fn = cursor.client
         for part in method_path.split("."):
             fn = getattr(fn, part)
         try:
             return fn(*args, **kwargs)
         except Exception as e:
-            last = e
-            if rate_model and cursor.n > 1:
-                cursor.rotator.ledger.release(cursor.idx, rate_model)   # this attempt is over: free the key
-            # 2026-10-03: a 403 on TWO different keys means the VIDEO is inaccessible (members-only / private), not that the keys are
-            # bad: fail this video fast instead of cycling every key and model on it (that burned quota on one video).
-            if "403" in str(e) or "permission_denied" in str(e).lower():
+            failures += 1
+            if model:
+                led.release(cursor.idx, model)
+            text = str(e).lower()
+            if "403" in text or "permission_denied" in text:
+                # Refused on two different keys means the video itself is private or members-only.
                 denied_keys.add(cursor.idx)
                 if len(denied_keys) >= 2 or cursor.n == 1:
-                    raise RuntimeError(f"403 PERMISSION_DENIED on {len(denied_keys)} key(s): the video is probably members-only or private ({e})") from e
-            if cursor.n > 1 and (looks_like_rate_limit_error(e) or looks_like_permanent_error(e)):
-                info = parse_quota_error(e) if looks_like_rate_limit_error(e) else None
-                if info and rate_model:
-                    cursor.rotator.ledger.learn_limit(rate_model, info.get("quota_id"), info.get("quota_value"))
+                    raise VideoUnavailable(f"403 PERMISSION_DENIED on {len(denied_keys)} key(s): the video is probably members-only or private ({e})") from e
+            elif looks_like_key_dead_error(e):
+                led.mark_key_dead(cursor.idx, str(e))
+                print(f"  Key #{cursor.idx + 1} is disabled or invalid; skipping it from now on.")
+                if cursor.n == 1:
+                    raise
+            elif looks_like_rate_limit_error(e):
+                if model and re.search(r"limit: 0\b", str(e)):
+                    led.mark_model_gone(model)  # not offered on this plan at all
+                    raise
+                info = parse_quota_error(e) or {}
+                if model:
+                    led.learn_limit(model, info.get("quota_id"), info.get("quota_value"))
                     if info.get("is_per_day"):
-                        cursor.rotator.ledger.mark_dead_until_reset(cursor.idx, rate_model)
-                if looks_like_key_dead_error(e):
-                    cursor.rotator.ledger.mark_key_dead(cursor.idx, str(e))
-                if info and info.get("retry_delay"):
-                    retry_delay_hint = min(retry_delay_hint, info["retry_delay"]) if retry_delay_hint else info["retry_delay"]
-                if _all_dead():
-                    raise RuntimeError(
-                        f"All {cursor.n} configured API keys are unusable for {rate_model} right now "
-                        f"(each is either out of daily quota or has invalid/disabled credentials)."
-                    ) from e
-                print(f"  Key #{cursor.idx + 1} error ({e}); rotating to next key...")
-                # Jump straight to the next key that isn't already a known
-                # dead end for this model, instead of visiting every dead
-                # key one-by-one (each a wasted network round trip) before
-                # reaching one with an actual chance of succeeding.
-                cursor.rotate()
-                if rate_model:
-                    cursor.pick_available(rate_model)
-                if (i + 1) % cursor.n == 0 and i < max_attempts - 1:
-                    wait = min(retry_delay_hint, 300) if retry_delay_hint else 15
-                    print(f"  Cycled through all {cursor.n} keys without success; waiting {wait:.0f}s before trying again...")
-                    time.sleep(wait)
-                continue
-            if looks_like_permanent_error(e):
-                raise  # never retryable on this single key: this model/key combination will never succeed
-            if i < max_attempts - 1:
-                if looks_like_rate_limit_error(e):
-                    info = parse_quota_error(e)
-                    wait = min(info["retry_delay"], 300) if (info and info.get("retry_delay")) else min(30 * (2 ** i), 300)
-                    print(f"  Rate limit hit ({e}); waiting {wait:.0f}s before retrying...")
+                        led.mark_dead_until_reset(cursor.idx, model)
+                        print(f"  Key #{cursor.idx + 1}: daily quota for {model} is used up.")
+                    else:
+                        led.cool(cursor.idx, model, info.get("retry_delay") or 60)
+                        print(f"  Key #{cursor.idx + 1}: per-minute limit for {model}.")
                 else:
-                    if transient_wait_total >= TRANSIENT_WAIT_BUDGET:
-                        print(f"  Transient error ({e}); already spent "
-                              f"{transient_wait_total:.0f}s retrying this model, giving up on it now.")
-                        raise
-                    # Uncapped exponential backoff here was the actual cause
-                    # of runs that looked "stuck": a persistent 503 (model
-                    # overloaded) made this climb 40s -> 80s -> 160s ->
-                    # 320s -> 640s -> ... with no ceiling, so a single call
-                    # could end up sleeping for an hour+ before ever giving
-                    # up. Now capped per-sleep AND by a total 5-minute
-                    # budget across all transient retries in this call.
-                    wait = min(backoff * (2 ** i), 60, TRANSIENT_WAIT_BUDGET - transient_wait_total)
-                    transient_wait_total += wait
-                    print(f"  Transient error ({e}); retrying in {wait:.0f}s...")
-                time.sleep(wait)
-    raise last
+                    time.sleep(min(info.get("retry_delay") or 15, 30))
+            elif looks_like_permanent_error(e):
+                if model and ("404" in text or "not_found" in text):
+                    led.mark_model_gone(model)
+                raise
+            else:  # busy server or network trouble
+                transient += 1
+                if transient > 2:
+                    if model:
+                        led.cool(None, model, 60)
+                    raise
+                print(f"  Temporary error ({e}); retrying in {3 * transient}s...")
+                time.sleep(3 * transient)
+            if failures >= max_failures:
+                raise
+            cursor.rotate()
 
 
 def _record_response(cursor, model, response, usage):
@@ -935,7 +872,7 @@ def _record_response(cursor, model, response, usage):
 
 
 def wait_active(client, f, timeout=900):
-    start = time.time()
+    start, pause = time.time(), 1.0
     while True:
         s = getattr(getattr(f, "state", None), "name", str(getattr(f, "state", None)))
         print("File state:", s)
@@ -945,7 +882,8 @@ def wait_active(client, f, timeout=900):
             raise RuntimeError("Gemini file processing failed: " + s)
         if time.time() - start > timeout:
             raise TimeoutError(f"Gemini file processing did not finish within {timeout}s.")
-        time.sleep(5)
+        time.sleep(pause)
+        pause = min(pause * 1.5, 5.0)
         f = client.files.get(name=f.name)
 
 
@@ -960,7 +898,20 @@ def probe_duration(path: Path):
     return float(out)
 
 
+_metadata_cache = {}
+
+
 def url_metadata(url: str):
+    """Looked up once per link: the duplicate check and the summary both need it."""
+    result = _metadata_cache.get(url)
+    if result is None:
+        result = _fetch_url_metadata(url)
+        if result[2]:  # only remember successful lookups
+            _metadata_cache[url] = result
+    return result
+
+
+def _fetch_url_metadata(url: str):
     """Best-effort (duration, title, id, extractor, channel, playlist_title,
     playlist_id) without downloading. Callers should pass the ORIGINAL,
     un-normalized source string so a `&list=...` param survives --
@@ -986,6 +937,9 @@ def url_metadata(url: str):
     try:
         with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "noprogress": True, "noplaylist": True, **_cookie_opts()}) as ydl:
             info = ydl.extract_info(url, download=False)
+        yt_url = normalize_youtube_url(url)
+        if yt_url:
+            _members_cache[yt_url] = (info.get("availability") or "") in ("subscriber_only", "needs_auth", "premium_only")
         return (
             info.get("duration"), info.get("title"), info.get("id"), info.get("extractor"),
             channel or info.get("uploader") or info.get("channel"),
@@ -1035,12 +989,14 @@ def expand_sources(sources):
     process_one() resolves its own channel/playlist from url_metadata()."""
     expanded = []
     for s in sources:
+        s = clean_url(s)
         if is_url(s):
             urls, channel, playlist_title, playlist_id = expand_playlist(s)
             if urls:
                 print(f"Expanded playlist/channel into {len(urls)} video(s): {s}")
                 is_real_playlist = is_curated_playlist_id(playlist_id)
                 for u in urls:
+                    u = clean_url(u)
                     expanded.append({
                         "source": u,
                         "channel": channel,
@@ -1068,9 +1024,11 @@ def looks_like_length_error(e) -> bool:
     'video too long for context window', so this is a best-effort heuristic
     used only to decide whether a low-resolution retry is worth attempting."""
     s = str(e).lower()
+    if looks_like_rate_limit_error(e):
+        return False  # a quota error must not silently drop the video to low resolution
     return any(k in s for k in (
         "token", "context length", "context window", "too long",
-        "exceeds", "resource_exhausted", "invalid_argument", "too large",
+        "exceeds", "invalid_argument", "too large",
     ))
 
 
@@ -1166,9 +1124,7 @@ def extract_recap(text: str):
 
 
 def check_sections_present(text: str):
-    expected = re.findall(r"^# (\d+)\.", SECTIONS_BLOCK, re.M)
-    found = set(re.findall(r"^# (\d+)\.", text, re.M))
-    return [n for n in expected if n not in found]
+    return prompting.missing_headings(text)
 
 
 COOKIES_BROWSER = None   # e.g. "firefox", "edge", "chrome"  (--cookies-from-browser / config "cookies_from_browser")
@@ -1210,6 +1166,18 @@ def check_cookies() -> None:
         raise SystemExit(f"Cannot read the browser login for members-only videos: {msg}"+chr(10)+hint)
 
 
+def use_cookie_config(config: dict) -> str:
+    """For the window app: use the browser login from config.json if it can be read. Returns a problem message, or ""."""
+    global COOKIES_BROWSER, COOKIES_FILE
+    COOKIES_BROWSER, COOKIES_FILE = config.get("cookies_from_browser"), config.get("cookies_file")
+    try:
+        check_cookies()
+        return ""
+    except SystemExit as e:
+        COOKIES_BROWSER = COOKIES_FILE = None  # otherwise every public video would fail too
+        return f"{e}\nContinuing without it: members-only videos will not work."
+
+
 def is_members_only(yt_url: str) -> bool:
     """True if this YouTube video is members-only (Gemini cannot read those by URL; they must be downloaded with the user's cookies and
     uploaded as a file). Only checked when cookies are configured; any failure counts as not members-only."""
@@ -1239,7 +1207,8 @@ def download_with_ytdlp(url: str, out_dir: Path):
         )
     ydl_opts = {
         "outtmpl": str(out_dir / "%(id)s.%(ext)s"),
-        "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "format": "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b",
+        "concurrent_fragment_downloads": 4,
         "merge_output_format": "mp4",
         "quiet": True,
         "noprogress": True,
@@ -1263,6 +1232,7 @@ def build_source(cursor, source: str, tmp_dir: Path, models):
     use: the original rotating `cursor` for a YouTube URL (no file
     involved, free to rotate), or a cursor pinned to whichever single key
     the upload landed on (that file only exists under that key's project)."""
+    models = order_models(cursor, models)  # upload on a key that can serve the best available model
     if is_url(source):
         yt_url = normalize_youtube_url(source)
         if yt_url and is_members_only(yt_url):
@@ -1320,7 +1290,7 @@ def _source_context(is_youtube: bool, yt_url: str) -> str:
 
 def generate_text(cursor, prompt: str, models, usage: "UsageTracker" = None):
     last_err = None
-    for model in models:
+    for model in order_models(cursor, models):
         try:
             r = call_with_retries(cursor, "models.generate_content", model=model, contents=[prompt], rate_model=model)
             _record_response(cursor, model, r, usage)
@@ -1328,19 +1298,21 @@ def generate_text(cursor, prompt: str, models, usage: "UsageTracker" = None):
             if text:
                 return text, model
             last_err = RuntimeError("Empty response")
+        except VideoUnavailable:
+            raise
         except Exception as e:
             last_err = e
-            print(f"  {model} failed: {e}")
+            print(f"  {model} failed: {str(e)[:200]}")
     raise RuntimeError(f"All models failed. Last error: {last_err}")
 
 
 def generate_summary(cursor, part, is_youtube: bool, yt_url: str, models, resolution=None,
                       language: str = "English", usage: "UsageTracker" = None):
     ctx = _source_context(is_youtube, yt_url)
-    prompt = PROMPT_TEMPLATE.format(source_context=ctx, sections=SECTIONS_BLOCK, language_line=_language_line(language))
+    prompt = build_prompt(ctx, language)
     config = types.GenerateContentConfig(media_resolution=resolution) if resolution else None
     last_err = None
-    for model in models:
+    for model in order_models(cursor, models):
         tag = f" ({resolution.name.lower()})" if resolution else ""
         try:
             print(f"Analyzing entire video with {model}{tag}...")
@@ -1353,9 +1325,11 @@ def generate_summary(cursor, part, is_youtube: bool, yt_url: str, models, resolu
             if text:
                 return text, model
             last_err = RuntimeError("Empty response")
+        except VideoUnavailable:
+            raise
         except Exception as e:
             last_err = e
-            print(f"  {model} failed: {e}")
+            print(f"  {model} failed: {str(e)[:200]}")
             if resolution != types.MediaResolution.MEDIA_RESOLUTION_LOW and looks_like_length_error(e):
                 print("  Looks like a length/context error; retrying this model at low resolution...")
                 try:
@@ -1377,10 +1351,10 @@ def generate_chunk_summary(cursor, file_obj, models, start_sec: float, idx: int,
     recap_block = f"Context carried over from the previous part: {recap}\n" if recap else ""
     prompt = CHUNK_NOTES_PROMPT_TEMPLATE.format(
         idx=idx, total=total, start_hms=fmt_hms(start_sec), recap_block=recap_block,
-        language_line=_language_line(language),
+        language_line=_language_line(language), playbooks=prompting.playbooks(TEMPLATE),
     )
     last_err = None
-    for model in models:
+    for model in order_models(cursor, models):
         try:
             print(f"  Analyzing part {idx}/{total} with {model}...")
             r = call_with_retries(cursor, "models.generate_content", model=model, contents=[file_obj, prompt], rate_model=model)
@@ -1389,9 +1363,11 @@ def generate_chunk_summary(cursor, file_obj, models, start_sec: float, idx: int,
             if text:
                 return text, model
             last_err = RuntimeError("Empty response")
+        except VideoUnavailable:
+            raise
         except Exception as e:
             last_err = e
-            print(f"  {model} failed: {e}")
+            print(f"  {model} failed: {str(e)[:200]}")
     raise RuntimeError(f"All models failed on part {idx}. Last error: {last_err}")
 
 
@@ -1421,9 +1397,9 @@ def discover_models(cursor, base_chain):
         for m in listed:
             name = (getattr(m, "name", "") or "").split("/")[-1]
             low = name.lower()
-            if not name or ("flash" not in low and "pro" not in low):
+            if not low.startswith("gemini-") or ("flash" not in low and "pro" not in low):
                 continue
-            if any(bad in low for bad in ("embedding", "tts", "live", "image", "-8b", "vision", "audio", "omni")):
+            if any(bad in low for bad in ("embedding", "tts", "live", "image", "-8b", "vision", "audio", "omni", "computer", "robotics")):
                 continue
             names.append(name)
         extra = sorted({n for n in names if n not in base_chain}, reverse=True)
@@ -1818,10 +1794,12 @@ def process_chunked(cursor, source: str, is_youtube: bool, yt_url: str, duration
     )
     print("Merging all parts into one report...")
     merge_prompt = MERGE_PROMPT_TEMPLATE.format(
-        total=n, sections=SECTIONS_BLOCK, combined_notes=combined, language_line=_language_line(language)
+        total=n, header=prompting.header_block(TEMPLATE),
+        structure=prompting.report_structure(TEMPLATE, EXTRA_INSTRUCTIONS),
+        combined_notes=combined, language_line=_language_line(language)
     )
-    merge_models = list(reversed(models))  # prefer the cheapest model first for the text-only merge
-    final_text, merge_model = generate_text(cursor, merge_prompt, merge_models, usage)
+    # Best model first: the merge writes the report the user reads, and as a text-only call it costs very little.
+    final_text, merge_model = generate_text(cursor, merge_prompt, models, usage)
 
     try:
         qa_prompt = MERGE_QA_PROMPT.format(report=final_text, combined_notes=combined)
@@ -1833,6 +1811,20 @@ def process_chunked(cursor, source: str, is_youtube: bool, yt_url: str, duration
 
     clear_checkpoint(ckpt_file)
     return final_text, f"{model_used} (+ {merge_model} merge)"
+
+
+def update_newest_view(md_path: Path):
+    """Never allowed to fail a summary that has already been written."""
+    try:
+        with _IO_LOCK:
+            housekeeping.refresh_newest_view(Path(md_path).parent.parent)
+    except OSError as e:
+        print(f"  Warning: could not update the '{housekeeping.NEWEST_DIR}' folder ({e})")
+
+
+def cleanup_after_batch(cache_dir: Path) -> str:
+    count, freed = housekeeping.cleanup_temp(cache_dir)
+    return f"Cleaned up {count} temporary item(s), {freed / 1e6:.1f} MB freed." if count else ""
 
 
 def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: Path, script_dir: Path,
@@ -1850,6 +1842,7 @@ def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: 
     function resolves them itself from the source's own metadata -- which is
     what lets an individually-queued video that carries &list=... still land
     in its playlist's folder."""
+    source = clean_url(source)
     is_youtube = is_url(source) and normalize_youtube_url(source) is not None
     yt_url = normalize_youtube_url(source) if is_youtube else None
 
@@ -1904,6 +1897,7 @@ def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: 
                             cached["output_path"] = str(new_path)
                             out = str(new_path)
                             print(f"  Folder changed since last run -- moved to {new_path}")
+                            update_newest_view(new_path)
                     except OSError as e:
                         print(f"  Warning: could not move to updated folder ({e}); leaving at {old_path}")
             print(f"Already summarized on {cached.get('timestamp', '?')} -> {out} (use --force to redo)")
@@ -1949,7 +1943,10 @@ def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: 
     fields, text = extract_header_fields(text)
     title = fields.get("TITLE") or title_hint or "video"
     category = fields.get("CATEGORY") or "Other"
-    if category not in CATEGORIES:
+    forced = prompting.find_template(TEMPLATE)
+    if forced:
+        category = forced["name"]
+    elif category not in prompting.category_names():
         category = "Other"  # never trust an off-list value verbatim into the header/library
     tags = [t.strip() for t in (fields.get("TAGS") or "").split(",") if t.strip()]
 
@@ -1970,6 +1967,7 @@ def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: 
     )
     md_path.write_text(header + text + "\n", encoding="utf-8")
     print("Markdown:", md_path)
+    update_newest_view(md_path)
 
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
     append_library_entry(cache_dir, {
@@ -2023,10 +2021,14 @@ def parse_args():
     p.add_argument("--category", metavar="CATEGORY", help="Filter --search to this category (or list a whole category on its own).")
     p.add_argument("--cache-dir", help="Override where the summary cache/library and checkpoints are stored.")
     p.add_argument("--list", metavar="FILE", help="Text file with one video URL per line: the queue to process.")
-    p.add_argument("--workers", type=int, default=1, help="Process this many videos in parallel; each worker starts on a different API key.")
+    p.add_argument("--workers", type=int, default=0, help="Videos to process in parallel (default: one per working API key, at most 4).")
     p.add_argument("--cookies-from-browser", metavar="BROWSER", help="Read your logged-in YouTube session from this browser (firefox, edge, chrome...) so members-only videos can be downloaded. Close Chrome/Edge first; Firefox is the most reliable on Windows.")
     p.add_argument("--cookies-file", metavar="FILE", help="Alternative: a Netscape cookies.txt exported from a logged-in browser.")
+    p.add_argument("--template", default=prompting.AUTO, help="Subject template to use (default: Auto). One of: " + ", ".join(prompting.category_names()))
+    p.add_argument("--instructions", default="", help="Extra instructions for this run, e.g. 'focus on the entry rules'.")
     args = p.parse_args()
+    if args.template != prompting.AUTO and not prompting.find_template(args.template):
+        p.error("unknown --template. Choose Auto or one of: " + ", ".join(prompting.category_names()))
     if not args.search and not args.category and not args.sources and not args.list:
         p.error("at least one video file or URL is required (or use --search/--category)")
     return args
@@ -2036,7 +2038,8 @@ def main():
     args = parse_args()
     script_dir = Path(__file__).resolve().parent
     config = load_config(script_dir)
-    global COOKIES_BROWSER, COOKIES_FILE
+    global COOKIES_BROWSER, COOKIES_FILE, TEMPLATE, EXTRA_INSTRUCTIONS
+    TEMPLATE, EXTRA_INSTRUCTIONS = args.template, args.instructions
     COOKIES_BROWSER = args.cookies_from_browser or config.get("cookies_from_browser")
     COOKIES_FILE = args.cookies_file or config.get("cookies_file")
     check_cookies()
@@ -2087,7 +2090,7 @@ def main():
     ok, failed = [], []
     done_count = [0]
     count_lock = threading.Lock()
-    n_workers = max(1, min(args.workers, len(keys), len(sources) or 1))
+    n_workers = max(1, min(args.workers or 4, rotator.live_keys(), len(sources) or 1))
     if n_workers > 1:
         print(f"Queue: {len(sources)} videos, {n_workers} parallel workers.")
 
@@ -2121,7 +2124,7 @@ def main():
             })
             regenerate_history_md(cache_dir, script_dir)
 
-    with tempfile.TemporaryDirectory(prefix="gvs_") as tmp:
+    with housekeeping.RunLock(cache_dir), tempfile.TemporaryDirectory(prefix="gvs_", ignore_cleanup_errors=True) as tmp:
         tmp_dir = Path(tmp)
         if n_workers == 1:
             for i, item in enumerate(sources):
@@ -2135,6 +2138,9 @@ def main():
                 for f in futs:
                     f.result()
 
+    cleaned = cleanup_after_batch(cache_dir)
+    if cleaned:
+        print(cleaned)
     print("\n" + "=" * 60)
     print(f"DONE - {len(ok)} succeeded, {len(failed)} failed.")
     for s, e in failed:
