@@ -1,0 +1,13 @@
+# personal data: never commit
+summaries/
+HISTORY.md
+config.json
+api_keys.*
+cookies*.txt
+*.log
+mgta_*
+wait_and_run.ps1
+# generated
+__pycache__/
+*.pyc
+*.bak*
