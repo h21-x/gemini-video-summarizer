@@ -1,6 +1,7 @@
 """The extra windows: hover help, API keys, and the summary library. Plain classic Tk, like the main window."""
 import os
 import subprocess
+import sys
 import threading
 import webbrowser
 import tkinter as tk
@@ -72,10 +73,10 @@ def button(parent, text: str, command, tip: str, **pack):
     return b
 
 
-def terminal_commands():
-    """(heading, [command lines]) for setting keys by hand. Lines starting with # are explanations."""
+def terminal_commands(system=sys.platform):
+    """(heading, [command lines]) for this computer's system. Lines starting with # are explanations."""
     name = "GEMINI_API_KEY"
-    return [
+    every = [
         ("Windows PowerShell", [
             "# Show the names of the keys that are set",
             f"Get-ChildItem Env:{name}* | Select-Object -ExpandProperty Name",
@@ -111,6 +112,8 @@ def terminal_commands():
             "# Remove a key",
             f"sed -i '/^export {name}=/d' ~/.bashrc && unset {name}"]),
     ]
+    wanted = "Windows" if system == "win32" else "macOS" if system == "darwin" else "Linux"
+    return [(heading, lines) for heading, lines in every if heading.startswith(wanted)]
 
 
 class CommandsPanel:
@@ -200,6 +203,8 @@ class KeysWindow(tk.Toplevel):
                                      command=self.copy_key)
         self.show_button.pack(side="left")
         self.copy_button.pack(side="left")
+        self.env_button = tk.Button(self.actions, text="To env var", bd=1, pady=0, font=("TkDefaultFont", 8),
+                                    command=self.move_to_env)
         self.listbox.bind("<Motion>", self._hover)
         self.listbox.bind("<Leave>", lambda _e: self.after(80, self._left))
         self.actions.bind("<Leave>", lambda _e: self.after(80, self._left))
@@ -215,7 +220,10 @@ class KeysWindow(tk.Toplevel):
         self.show_var = tk.BooleanVar()
         tk.Checkbutton(row, text="Show", variable=self.show_var,
                        command=lambda: self.entry.config(show="" if self.show_var.get() else "•")).pack(side="left", padx=(6, 0))
-        button(row, "Add", self.add, "Saves the key on this computer, for your user account only.")
+        button(row, "Add", self.add, "Saves the key inside this app, for your user account only.")
+        button(row, "Add as env var", self.add_env,
+               "Saves the key as the next free GEMINI_API_KEY environment variable.\n"
+               "Other programs can use it too, and can read it: it is stored as plain text.")
 
         guide = tk.Label(frm, text="How do I get a key?  (hover here)", fg="#0000cc", cursor="question_arrow",
                          font=("TkDefaultFont", 9, "underline"))
@@ -269,6 +277,10 @@ class KeysWindow(tk.Toplevel):
         self.hovered = row
         self.show_button.config(text="Hide" if self.keys[row] in self.shown else "Show")
         self.copy_button.config(text="Copy")
+        if self.keys[row] in keystore.env_keys():
+            self.env_button.pack_forget()
+        else:
+            self.env_button.pack(side="left")
         self.actions.place(relx=1.0, x=-4, y=box[1] + box[3] // 2, anchor="e")
 
     def _hide_actions(self):
@@ -289,6 +301,27 @@ class KeysWindow(tk.Toplevel):
         self.refresh()
         self.listbox.see(row)
         self._show_actions(row)
+
+    def add_env(self):
+        self._save_env(self.entry.get(), clear=True)
+
+    def move_to_env(self):
+        if self.hovered is not None:
+            self._save_env(self.keys[self.hovered], clear=False)
+
+    def _save_env(self, key, clear):
+        try:
+            error, name = keystore.add_env_key(key)
+        except OSError as e:
+            error, name = f"Could not save the variable: {e}", None
+        if error:
+            messagebox.showwarning("API key", error, parent=self)
+            return
+        if clear:
+            self.entry.delete(0, "end")
+        self.refresh()
+        messagebox.showinfo("API key", f"Saved as the environment variable {name}.\n"
+                                       "Terminals opened from now on can use it.", parent=self)
 
     def copy_key(self):
         if self.hovered is not None:
@@ -314,9 +347,15 @@ class KeysWindow(tk.Toplevel):
         key = self.keys[sel[0]]
         if key in keystore.env_keys():
             name = next(n for n, k in keystore.env_items() if k == key)
-            messagebox.showinfo("API key", f"This key is the environment variable {name}, so it has to be removed there.\n"
-                                           "The \"Terminal commands\" line in this window shows how."
-                                           + ("\nOr search Windows for \"environment variables\"." if WINDOWS else ""), parent=self)
+            if not messagebox.askyesno("API key", f"Remove the environment variable {name} (key ending {key[-4:]})?\n"
+                                                  "Other programs that use it will lose it too.", parent=self):
+                return
+            if keystore.remove_env_key(key):
+                self.refresh()
+            else:
+                messagebox.showinfo("API key", f"{name} is set for all users of this computer or only for one terminal, "
+                                               "so it cannot be removed here.\nThe \"Terminal commands\" line in this "
+                                               "window shows how.", parent=self)
             return
         if messagebox.askyesno("API key", f"Remove the key ending {key[-4:]}?", parent=self):
             keystore.remove_key(key)

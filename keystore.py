@@ -9,6 +9,8 @@ import base64
 import ctypes
 import json
 import os
+import shlex
+from pathlib import Path
 
 from appdir import WINDOWS, data_home
 
@@ -59,10 +61,94 @@ def _write(keys):
     os.replace(tmp, STORE)
 
 
+def _clean(raw: str):
+    """The pasted text as a key, or None when it cannot be one."""
+    key = (raw or "").strip().strip("\"'").strip()
+    return None if len(key) < 20 or any(c.isspace() for c in key) else key
+
+
+def _profiles():
+    """Shell start-up files (macOS and Linux). The first is the one new lines go into."""
+    names = [".zshrc", ".bashrc", ".bash_profile"]
+    if not os.environ.get("SHELL", "").endswith("zsh"):
+        names = [".bashrc", ".zshrc", ".bash_profile"]
+    return [Path.home() / name for name in names]
+
+
+def _set_user_env(name: str, value):
+    """Saves a variable for this user account, or removes it when value is None. Returns False if nothing changed."""
+    if WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+                if value is None:
+                    winreg.DeleteValue(key, name)
+                else:
+                    winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        except FileNotFoundError:
+            return False
+        # tell Windows, so that programs started from now on see it
+        result = ctypes.c_size_t()
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, ctypes.c_wchar_p("Environment"), 2, 2000,
+                                                 ctypes.byref(result))
+        return True
+    changed = False
+    for path in _profiles():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        except (OSError, UnicodeDecodeError):
+            continue
+        kept = [line for line in lines if not line.startswith(f"export {name}=")]
+        if len(kept) != len(lines):
+            path.write_text("".join(kept), encoding="utf-8")
+            changed = True
+    if value is not None:
+        path = _profiles()[0]
+        with path.open("a", encoding="utf-8") as f:
+            f.write(f"\nexport {name}={shlex.quote(value)}\n")
+        changed = True
+    return changed
+
+
+def add_env_key(raw: str):
+    """Saves a key as the next free GEMINI_API_KEY[_n] variable. Returns (error message or None, variable name)."""
+    key = _clean(raw)
+    if not key:
+        return "That does not look like an API key.", None
+    items = env_items()
+    for name, existing in items:
+        if existing == key:
+            return f"That key is already set as {name}.", name
+    used = {name for name, _ in items}
+    name, n = "GEMINI_API_KEY", 1
+    while name in used:
+        n += 1
+        name = f"GEMINI_API_KEY_{n}"
+    _set_user_env(name, key)
+    os.environ[name] = key
+    if WINDOWS:
+        remove_key(key)  # one home for it, so removing the variable really removes the key
+    elif key not in saved_keys():
+        _write(saved_keys() + [key])  # apps opened from the desktop do not read the shell file
+    return None, name
+
+
+def remove_env_key(key: str) -> bool:
+    """Removes the user's own variable(s) holding this key. False when it is set somewhere we cannot change."""
+    removed = False
+    for name, value in env_items():
+        if value == key and _set_user_env(name, None):
+            os.environ.pop(name, None)
+            removed = True
+    if removed and not WINDOWS:
+        remove_key(key)
+    return removed and key not in env_keys()
+
+
 def add_key(raw: str):
     """Returns an error message, or None when saved."""
-    key = (raw or "").strip().strip("\"'").strip()
-    if len(key) < 20 or any(c.isspace() for c in key):
+    key = _clean(raw)
+    if not key:
         return "That does not look like an API key."
     keys = saved_keys()
     if key in keys or key in env_keys():

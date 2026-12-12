@@ -213,6 +213,32 @@ class Files(unittest.TestCase):
                 with mock.patch.object(keystore, "_from_terminal", return_value=True):
                     self.assertEqual(keystore.env_keys(), [new, old])
 
+    def test_add_and_remove_env_key(self):
+        first, second = "env-key-" + "q" * 30, "env-key-" + "r" * 30
+        saved = {}
+
+        def set_env(name, value):
+            if value is None:
+                return saved.pop(name, None) is not None
+            saved[name] = value
+            return True
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(keystore, "STORE", self.root / "k.json"), \
+                mock.patch.object(keystore, "_set_user_env", set_env), \
+                mock.patch.object(keystore, "env_items", lambda: sorted(saved.items())):
+            self.assertIsNone(keystore.add_key(first))
+            self.assertEqual(keystore.add_env_key(first), (None, "GEMINI_API_KEY"))
+            self.assertEqual(keystore.add_env_key(second), (None, "GEMINI_API_KEY_2"))
+            self.assertIsNotNone(keystore.add_env_key(second)[0])
+            self.assertTrue(keystore.remove_env_key(first))
+            self.assertEqual(saved, {"GEMINI_API_KEY_2": second})
+            self.assertNotIn(first, keystore.all_keys())
+
+    def test_commands_match_the_system(self):
+        from gui_dialogs import terminal_commands
+        for system, want in (("win32", ["Windows", "Windows"]), ("darwin", ["macOS"]), ("linux", ["Linux"])):
+            self.assertEqual([h.split()[0] for h, _ in terminal_commands(system)], want)
+
 
 if __name__ == "__main__":
     unittest.main()
