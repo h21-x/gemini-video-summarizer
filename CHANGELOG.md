@@ -12,6 +12,11 @@ in the `_v2` files and new companions.
 
 ---
 
+## Unreleased
+
+- Unlisted videos work: Gemini opens only public links, so these are downloaded and uploaded instead (also when Gemini refuses any other link).
+- Needs a newer yt-dlp (2026.12.12).
+
 ## 13 December 2026 (version 1.3.0)
 
 - Fixed: asking for a video with another subject, language, style or instruction returned the old notes.

@@ -1007,7 +1007,7 @@ def _fetch_url_metadata(url: str):
         info = _ydl_info(url)
         yt_url = normalize_youtube_url(url)
         if yt_url:
-            _members_cache[yt_url] = (info.get("availability") or "") in ("subscriber_only", "needs_auth", "premium_only")
+            _members_cache[yt_url] = (info.get("availability") or "") in _NOT_BY_LINK
             _chapters[yt_url] = [float(c.get("start_time") or 0) for c in info.get("chapters") or []]
         return (
             info.get("duration"), info.get("title"), info.get("id"), info.get("extractor"),
@@ -1224,6 +1224,7 @@ def check_sections_present(text: str, style: str = "standard"):
 COOKIES_BROWSER = None   # e.g. "firefox", "edge", "chrome"  (--cookies-from-browser / config "cookies_from_browser")
 COOKIES_FILE = None      # Netscape cookies.txt exported from a browser (--cookies-file / config "cookies_file")
 _members_cache = {}
+_NOT_BY_LINK = ("subscriber_only", "needs_auth", "premium_only", "unlisted", "private")  # Gemini opens only public links
 _chapters = {}
 
 
@@ -1303,15 +1304,20 @@ def _ydl_info(url: str, **options) -> dict:
     raise error
 
 
+_link_refused = set()  # videos Gemini would not open by link this run: downloaded and uploaded instead
+
+
 def is_members_only(yt_url: str) -> bool:
-    """True if this YouTube video is members-only (Gemini cannot read those by URL; they must be downloaded with the user's cookies and
+    """True if Gemini cannot read this YouTube video by URL (members-only, unlisted, private; they must be downloaded with the user's cookies and
     uploaded as a file). Only checked when cookies are configured; any failure counts as not members-only."""
+    if yt_url in _link_refused:
+        return True
     if not (COOKIES_BROWSER or COOKIES_FILE):
         return False
     if yt_url in _members_cache:
         return _members_cache[yt_url]
     try:
-        res = (_ydl_info(yt_url).get("availability") or "") in ("subscriber_only", "needs_auth", "premium_only")
+        res = (_ydl_info(yt_url).get("availability") or "") in _NOT_BY_LINK
     except Exception as e:
         res = "members" in str(e).lower()
     _members_cache[yt_url] = res
@@ -1363,7 +1369,7 @@ def build_source(cursor, source: str, tmp_dir: Path, models):
     if is_url(source):
         yt_url = normalize_youtube_url(source)
         if yt_url and is_members_only(yt_url):
-            print("Members-only video: downloading with your browser login, then uploading the file...")
+            print("Downloading the video, then uploading the file...")
             source = yt_url
             yt_url = None
         if yt_url:
@@ -1434,7 +1440,7 @@ def plain_error(e) -> str:
     text = str(e)
     low = text.lower()
     if isinstance(e, VideoUnavailable) or "permission_denied" in low:
-        return "This video is private, members-only or blocked. See README for members-only videos."
+        return "Gemini refused this video, by link and by upload. If it is members-only or private, see the README."
     if "daily quota" in low or "resource_exhausted" in low or "429" in low or "resting on a rate limit" in low:
         when = local_clock(_next_quota_reset())
         return f"The free limit is used up for now. Daily limits reset at {when}; per-minute limits in about a minute."
@@ -2106,7 +2112,20 @@ def cleanup_after_batch(cache_dir: Path) -> str:
     return f"Cleaned up {count} temporary item(s), {freed / 1e6:.1f} MB freed." if count else ""
 
 
-def process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: Path, script_dir: Path,
+def process_one(cursor, source: str, models, *args, **kwargs):
+    """_process_one, and once more by download and upload when Gemini refuses to open a YouTube link (some public videos)."""
+    try:
+        return _process_one(cursor, source, models, *args, **kwargs)
+    except VideoUnavailable:
+        yt_url = normalize_youtube_url(clean_url(source)) if is_url(source) else None
+        if not yt_url or yt_url in _link_refused:
+            raise
+        _link_refused.add(yt_url)
+        print("Gemini would not open this link. Downloading the video and uploading it instead...")
+        return _process_one(cursor, source, models, *args, **kwargs)
+
+
+def _process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir: Path, script_dir: Path,
                  language: str, force: bool, usage: "UsageTracker", batch_usage: "UsageTracker",
                  forced_channel: str = None, forced_playlist_title: str = None, forced_playlist_id: str = None):
     """Returns (md_path, was_skipped) -- was_skipped is True when this
