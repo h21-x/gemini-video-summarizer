@@ -1019,6 +1019,18 @@ def _fetch_url_metadata(url: str):
         return None, None, None, None, channel, playlist_title, playlist_id
 
 
+_playlist_order = {}  # playlist id -> video ids in the order YouTube lists them
+
+
+def playlist_prefix(playlist_id, video_id) -> str:
+    """"07_" for the 7th video of a curated playlist (zero-padded to the playlist's size, two digits at least), so the
+    summaries sort in the playlist's own order. Empty when the position is unknown or it is not a curated playlist."""
+    order = _playlist_order.get(playlist_id) if is_curated_playlist_id(playlist_id) else None
+    if not order or video_id not in order:
+        return ""
+    return f"{order.index(video_id) + 1:0{max(2, len(str(len(order))))}d}_"
+
+
 def expand_playlist(url: str):
     """Returns (video_urls, channel, playlist_title, playlist_id) if `url` is
     a playlist/channel, else (None, None, None, None). channel/playlist_title
@@ -1046,6 +1058,7 @@ def expand_playlist(url: str):
     channel = info.get("uploader") or info.get("channel")
     playlist_title = info.get("title")
     playlist_id = info.get("id")
+    _playlist_order[playlist_id] = [e.get("id") for e in info.get("entries") or [] if e]
     return urls, channel, playlist_title, playlist_id
 
 
@@ -1312,8 +1325,8 @@ def is_members_only(yt_url: str) -> bool:
     uploaded as a file). Only checked when cookies are configured; any failure counts as not members-only."""
     if yt_url in _link_refused:
         return True
-    if not (COOKIES_BROWSER or COOKIES_FILE):
-        return False
+    # Checked with or without a browser login: an unlisted video needs none to be downloaded, and trying the link first only
+    # ends in "Video is private" before the fallback runs.
     if yt_url in _members_cache:
         return _members_cache[yt_url]
     try:
@@ -2187,14 +2200,16 @@ def _process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir:
                 expected_dir = resolve_base_dir(source, out_dir, folder)
                 if old_path.is_file() and old_path.parent != expected_dir:
                     others = [p for p in old_path.parent.glob(glob.escape(old_path.stem) + ".*") if p != old_path]
-                    new_path = expected_dir / old_path.name
+                    pre = playlist_prefix(playlist_id, meta_id) if is_youtube else ""
+                    pre = "" if old_path.name.startswith(pre) else pre  # already numbered
+                    new_path = expected_dir / (pre + old_path.name)
                     try:
                         if not new_path.exists():
                             expected_dir.mkdir(parents=True, exist_ok=True)
                             old_path.rename(new_path)
                             for other in others:  # the same notes in other file types
-                                if not (expected_dir / other.name).exists():
-                                    other.rename(expected_dir / other.name)
+                                if not (expected_dir / (pre + other.name)).exists():
+                                    other.rename(expected_dir / (pre + other.name))
                             update_library_entry(cache_dir, key, {"output_path": str(new_path)})
                             cached["output_path"] = str(new_path)
                             out = str(new_path)
@@ -2291,10 +2306,11 @@ def _process_one(cursor, source: str, models, out_dir, tmp_dir: Path, cache_dir:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     folder = folder_name_for(channel, playlist_title, playlist_id, is_url(source))
     base_dir = resolve_base_dir(source, out_dir, folder)
-    stem = sanitize_filename(title, "video") + f"_{stamp}"
+    prefix = playlist_prefix(playlist_id, meta_id) if is_youtube else ""
+    stem = prefix + sanitize_filename(title, "video") + f"_{stamp}"
     while any((base_dir / f"{stem}.{kind}").exists() for kind in exports.FORMATS):  # the same video, another way, this second
         stamp = (datetime.strptime(stamp, "%Y%m%d_%H%M%S") + timedelta(seconds=1)).strftime("%Y%m%d_%H%M%S")
-        stem = sanitize_filename(title, "video") + f"_{stamp}"
+        stem = prefix + sanitize_filename(title, "video") + f"_{stamp}"
     base_dir.mkdir(parents=True, exist_ok=True)
     # The Markdown is what everything else is made from. When it is not wanted as a file, it is kept in the app's data.
     md_path = (base_dir if "md" in exports.chosen(opt('FORMATS')) else cache_dir / "sources") / f"{stem}.md"
