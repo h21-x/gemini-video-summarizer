@@ -12,7 +12,7 @@ in the `_v2` files and new companions.
 
 ---
 
-## Unreleased
+## 15 December 2026 (version 1.4.0)
 
 - Playlist order: summaries from a playlist are numbered as YouTube lists the videos (`01_`, `02_`, ...) and kept in the playlist's folder. Existing files were renamed to match.
 - Unlisted videos are recognised before the link is tried, with or without a browser login, so no "Video is private" message appears first.
