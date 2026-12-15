@@ -14,6 +14,8 @@ in the `_v2` files and new companions.
 
 ## Unreleased
 
+- Playlist order: summaries from a playlist are numbered as YouTube lists the videos (`01_`, `02_`, ...) and kept in the playlist's folder. Existing files were renamed to match.
+- Unlisted videos are recognised before the link is tried, with or without a browser login, so no "Video is private" message appears first.
 - Unlisted videos work: Gemini opens only public links, so these are downloaded and uploaded instead (also when Gemini refuses any other link).
 - Needs a newer yt-dlp (2026.12.12).
 

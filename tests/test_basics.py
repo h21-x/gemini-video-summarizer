@@ -541,3 +541,14 @@ class Files(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaylistNumberTests(unittest.TestCase):
+    def test_prefix_follows_playlist_order(self):
+        import gemini_video_summarizer_v2 as g
+        g._playlist_order["PLtest"] = ["a", "b", "c"]
+        self.assertEqual(g.playlist_prefix("PLtest", "b"), "02_")
+        self.assertEqual(g.playlist_prefix("PLtest", "zzz"), "")
+        self.assertEqual(g.playlist_prefix("UCchannel", "a"), "")
+        g._playlist_order["PLbig"] = [str(i) for i in range(120)]
+        self.assertEqual(g.playlist_prefix("PLbig", "4"), "005_")

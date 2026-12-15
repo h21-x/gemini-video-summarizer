@@ -11,7 +11,11 @@ From source on macOS or Linux: `bash run.sh`
 - Saves notes as web page, PDF, Word, text or Markdown. The web page has Share, Save as PDF and Copy buttons.
 - Standard, Quick Notes, Full Lesson or Auto, for the whole queue or single videos.
 - Checks every set of notes against the video and adds what was missed.
-- Long YouTube videos are read in parts at the same time, with nothing to download.
+- **Long videos are split automatically.** Cuts fall at chapter marks or natural pauses in the speech, never mid-sentence. The parts are read at the same time, then merged into one set of notes. Local files use the same pause detection.
+- **Whole playlists and channels.** Paste a playlist link and every video is queued. Notes go into one folder per channel and playlist, numbered in the playlist's own order (`01_`, `02_`, ...).
+- Picks the style and the note structure from what the video contains: trading, cooking, engineering, film and more. Optional web research adds sources.
+- Several API keys share the load: when one reaches its limit the next takes over, and slower models are skipped. A stopped run resumes where it left off.
+- Members-only and unlisted videos work too (browser login, download and upload).
 
 Unzip, run, click **API keys...**, paste a link, click **Start Queue**. Details: [README_V2.txt](README_V2.txt).
 
