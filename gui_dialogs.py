@@ -421,7 +421,7 @@ class LibraryWindow(tk.Toplevel):
     def __init__(self, master, cache_dir: Path, out_dir=None):
         super().__init__(master)
         self.cache_dir, self.out_dir = cache_dir, out_dir
-        self.title("Summary library")
+        self.title("Summary history")
         self.geometry("900x520")
         frm = tk.Frame(self, padx=10, pady=10)
         frm.pack(fill="both", expand=True)

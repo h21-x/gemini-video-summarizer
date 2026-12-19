@@ -144,7 +144,7 @@ _PICK_LOCK = threading.Lock()
 TEMPLATE = prompting.AUTO
 EXTRA_INSTRUCTIONS = ""
 # Note style (standard, quick, lesson or auto), web research (off, on or auto) and the file types to make.
-STYLE, WEB, FORMATS = "standard", "off", ["html"]
+STYLE, WEB, FORMATS = "standard", "off", ["md"]
 _CHOSEN = threading.local()  # what Auto or the saved choice settled on for the video this thread is doing
 
 

@@ -249,10 +249,11 @@ class Choices(unittest.TestCase):
             self.assertEqual(gvs.main_file(made).suffix, ".docx")
             self.assertEqual(gvs.notes_source(made["txt"], Path(tmp)), source)
             self.assertEqual([p.suffix for _, p in housekeeping.list_summaries(Path(tmp) / "summaries")], [".docx"])
-            self.assertEqual(exports.chosen([]), ["html"])
+            self.assertEqual(exports.chosen([]), ["md"])
+            self.assertEqual(modes.DEFAULTS["formats"], ["md"])
             with mock.patch.object(exports, "write_pdf", side_effect=RuntimeError("no browser")):
                 made, problems = exports.export(source, ["pdf"], Path(tmp) / "other")
-            self.assertEqual(list(made), ["html"])  # never left without a file to open
+            self.assertEqual(list(made), ["md"])  # never left without a file to open
             self.assertEqual(len(problems), 2)
 
     def test_links_stay_whole_and_an_unclosed_block_is_read(self):

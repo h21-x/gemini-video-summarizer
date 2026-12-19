@@ -12,6 +12,12 @@ in the `_v2` files and new companions.
 
 ---
 
+## Unreleased
+
+- The "Library" button and its window are now called "History".
+- Markdown is the only file type ticked by default (the web page was ticked too). Tick any others and use
+  Settings > "Save as my default" to keep them.
+
 ## 15 December 2026 (version 1.4.0)
 
 - Playlist order: summaries from a playlist are numbered as YouTube lists the videos (`01_`, `02_`, ...) and kept in the playlist's folder. Existing files were renamed to match.

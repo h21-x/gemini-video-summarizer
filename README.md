@@ -8,7 +8,7 @@ From source on macOS or Linux: `bash run.sh`
 
 ![The app window](docs/soft.png)
 
-- Saves notes as web page, PDF, Word, text or Markdown. The web page has Share, Save as PDF and Copy buttons.
+- Saves notes as Markdown (the default), web page, PDF, Word or text; tick any number and keep them with Settings > Save as my default. The web page has Share, Save as PDF and Copy buttons.
 - Standard, Quick Notes, Full Lesson or Auto, for the whole queue or single videos.
 - Checks every set of notes against the video and adds what was missed.
 - **Long videos are split automatically.** Cuts fall at chapter marks or natural pauses in the speech, never mid-sentence. The parts are read at the same time, then merged into one set of notes. Local files use the same pause detection.

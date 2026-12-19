@@ -179,7 +179,7 @@ class App(tk.Tk):
 
         tools = tk.Frame(frm)
         tools.pack(fill="x", pady=(0, 6))
-        button(tools, "Library (newest first)...", self.open_library, "All your summaries, newest on top, with search.", padx=0)
+        button(tools, "History (newest first)...", self.open_library, "All your summaries, newest on top, with search.", padx=0)
         button(tools, "API keys...", self.open_keys, "Add, test or remove your Google AI keys.")
         self.theme_var = tk.StringVar(value=themes.current())
         picker = tk.OptionMenu(tools, self.theme_var, *themes.THEMES, command=self.change_theme)
@@ -705,7 +705,7 @@ class App(tk.Tk):
         try:
             page = notes_html.ensure(target)
             if not page.is_file():
-                raise FileNotFoundError(f"{page} has been moved or deleted. Look in the Library.")
+                raise FileNotFoundError(f"{page} has been moved or deleted. Look in History.")
             open_path(page)
         except Exception as e:
             messagebox.showerror("Could not open the notes", str(e))

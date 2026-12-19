@@ -10,7 +10,7 @@ STYLES = {"standard": "Standard", "quick": "Quick Notes", "lesson": "Full Lesson
 WEB = {"off": "Off", "on": "On", "auto": "Auto"}
 LANGUAGES = ("English", "Hindi", "Bengali", "Tamil", "Telugu", "Marathi", "Urdu", "Spanish", "French", "German",
              "Portuguese", "Russian", "Arabic", "Indonesian", "Japanese", "Korean", "Chinese")
-DEFAULTS = {"style": "standard", "web": "off", "formats": ["html", "md"], "subject": "Auto", "language": "", "extra": "",
+DEFAULTS = {"style": "standard", "web": "off", "formats": ["md"], "subject": "Auto", "language": "", "extra": "",
             "learned": {}}
 
 # The sections of each style: the one holding the video in order, what goes before it and what closes the notes.

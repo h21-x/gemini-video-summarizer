@@ -190,13 +190,13 @@ def write_pdf(page: Path, target: Path, browsers=None):
 # ---------------------------------------------------------------------------
 
 def chosen(formats) -> list:
-    """The known types among `formats`; at least one, the web page if none was."""
-    return [f for f in FORMATS if f in formats] or ["html"]
+    """The known types among `formats`; at least one, Markdown if none was."""
+    return [f for f in FORMATS if f in formats] or ["md"]
 
 
 def export(md_path, formats, folder=None):
     """Makes the chosen file types from the notes, in `folder` (default: beside them). Returns ({format: path}, [problems]).
-    If none of them could be made, the web page is made instead, so there is always a file to open."""
+    If none of them could be made, the Markdown file is made instead, so there is always a file to open."""
     md_path = Path(md_path)
     folder = Path(folder or md_path.parent)
     made, problems = {}, []
@@ -227,7 +227,9 @@ def export(md_path, formats, folder=None):
             made[fmt] = target
         except Exception as e:
             problems.append(f"{FORMATS[fmt]} file not made: {e}")
-    if not made and "html" not in chosen(formats):
-        made["html"] = notes_html.write(md_path, folder / f"{md_path.stem}.html")
-        problems.append("The web page was saved instead.")
+    if not made and "md" not in chosen(formats):
+        folder.mkdir(parents=True, exist_ok=True)
+        made["md"] = folder / f"{md_path.stem}.md"
+        made["md"].write_text(md_path.read_text(encoding="utf-8-sig"), encoding="utf-8")
+        problems.append("The Markdown file was saved instead.")
     return made, problems
