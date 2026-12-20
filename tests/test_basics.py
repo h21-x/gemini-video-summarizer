@@ -540,6 +540,39 @@ class Files(unittest.TestCase):
         self.assertEqual(appdir.local_time("?"), "?")
 
 
+class InstagramSignIn(unittest.TestCase):
+    """A post shown only to signed-in viewers: sign in once, then the same run carries on."""
+
+    URL = "https://www.instagram.com/reel/AbC/"
+
+    def run_download(self, signed_in_states):
+        refused = Exception("Instagram sent an empty media response")
+        results = [refused, ("video.mp4", "title")]
+        states = iter(signed_in_states)
+
+        def attempt(url, opts):
+            r = results.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        with mock.patch.object(gvs, "_download_attempts", attempt), mock.patch.object(gvs, "COOKIES_BROWSER", "firefox"), \
+                mock.patch.object(gvs, "COOKIES_FILE", None), mock.patch.object(gvs, "_sign_in_gave_up", False), \
+                mock.patch.object(gvs, "_firefox_exe", lambda: "firefox"), mock.patch.object(gvs.time, "sleep"), \
+                mock.patch.object(gvs, "instagram_signed_in", lambda b: next(states)), \
+                mock.patch.object(gvs.subprocess, "Popen") as opened:
+            return gvs.download_with_ytdlp(self.URL, Path(".")), opened
+
+    def test_opens_sign_in_then_retries(self):
+        result, opened = self.run_download([False, False, True])
+        self.assertEqual(result, ("video.mp4", "title"))
+        self.assertEqual(opened.call_count, 1)
+
+    def test_already_signed_in_and_refused_says_why(self):
+        with self.assertRaisesRegex(RuntimeError, "signed-in viewers"):
+            self.run_download([True])
+
+
 if __name__ == "__main__":
     unittest.main()
 

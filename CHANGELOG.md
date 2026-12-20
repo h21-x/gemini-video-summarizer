@@ -12,8 +12,10 @@ in the `_v2` files and new companions.
 
 ---
 
-## Unreleased
+## 20 December 2026 (version 1.5.0)
 
+- Instagram posts shown only to signed-in viewers work: the app opens Instagram's sign-in page in Firefox, waits up to 5 minutes and then carries on. One sign-in tab even with several links queued.
+- A browser signed in to Instagram only (no YouTube) is now accepted, and errors report what the signed-in attempt said.
 - The "Library" button and its window are now called "History".
 - Markdown is the only file type ticked by default (the web page was ticked too). Tick any others and use
   Settings > "Save as my default" to keep them.

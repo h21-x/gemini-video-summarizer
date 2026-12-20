@@ -1251,6 +1251,9 @@ def _cookie_opts() -> dict:
     return {}
 
 
+_LOGINS = (("YouTube", "youtube.com", "LOGIN_INFO"), ("Instagram", "instagram.com", "sessionid"))
+
+
 def check_cookies() -> None:
     """Fail fast, with a plain message, if the configured browser cookies cannot be read (browser still open, wrong profile, encrypted store)."""
     if not (COOKIES_BROWSER or COOKIES_FILE):
@@ -1264,27 +1267,29 @@ def check_cookies() -> None:
             return
         name, _, prof = COOKIES_BROWSER.partition(":")
         jar = extract_cookies_from_browser(name, prof or None)
-        n = sum(1 for c in jar if "youtube.com" in (c.domain or ""))
-        if n == 0:
-            raise RuntimeError("no YouTube cookies found in that profile: log in to YouTube there first")
-        print(f"Browser login found ({n} YouTube cookies).")
+        sites = [label for label, domain, cookie in _LOGINS
+                 if any(domain in (c.domain or "") and c.name == cookie for c in jar)]
+        if not sites and not any("youtube.com" in (c.domain or "") for c in jar):
+            raise RuntimeError("no YouTube or Instagram cookies found in that profile: log in there first")
+        print("Browser login found: " + (", ".join(sites) or "not signed in to YouTube or Instagram") + ".")
     except Exception as e:
         msg = str(e)
         hint = ("Close the browser completely (also its tray icon) and run again, or export a cookies.txt and use --cookies-file."
                 if "copy" in msg.lower() else "Check the browser name/profile, or export a cookies.txt and use --cookies-file.")
-        raise SystemExit(f"Cannot read the browser login for members-only videos: {msg}"+chr(10)+hint)
+        raise SystemExit(f"Cannot read the browser login for restricted videos: {msg}"+chr(10)+hint)
 
 
 def use_cookie_config(config: dict) -> str:
     """For the window app: use the browser login from config.json if it can be read. Returns a problem message, or ""."""
-    global COOKIES_BROWSER, COOKIES_FILE
+    global COOKIES_BROWSER, COOKIES_FILE, _sign_in_gave_up
+    _sign_in_gave_up = False
     COOKIES_BROWSER, COOKIES_FILE = config.get("cookies_from_browser"), config.get("cookies_file")
     try:
         check_cookies()
         return ""
     except SystemExit as e:
         COOKIES_BROWSER = COOKIES_FILE = None  # otherwise every public video would fail too
-        return f"{e}\nContinuing without it: members-only videos will not work."
+        return f"{e}\nContinuing without it: members-only and login-only videos will not work."
 
 
 class _Quiet:
@@ -1337,6 +1342,70 @@ def is_members_only(yt_url: str) -> bool:
     return res
 
 
+def login_hint(url: str, error: str) -> str:
+    """Plain words for Instagram's refusal to show a post ("empty media response"). Empty for any other error."""
+    if "instagram.com" not in url or not re.search(r"empty media response|login required|log in|restricted|not available", error, re.I):
+        return ""
+    where = (COOKIES_BROWSER or "").partition(":")[0].title() or "Firefox"
+    setup = "" if (COOKIES_BROWSER or COOKIES_FILE) else ' and set "cookies_from_browser": "firefox" in config.json'
+    return (f"Instagram only shows this post to signed-in viewers. Sign in at instagram.com in {where}{setup}, "
+            "check that the post opens there, then run it again. The sign-in is reused from then on.")
+
+
+SIGN_IN_WAIT = 300          # seconds the run waits for an Instagram sign-in
+_sign_in_lock = threading.Lock()   # parallel workers: one sign-in tab, not one each
+_sign_in_gave_up = False
+
+
+def instagram_signed_in(browser: str) -> bool:
+    try:
+        from yt_dlp.cookies import extract_cookies_from_browser
+        name, _, prof = browser.partition(":")
+        return any("instagram.com" in (c.domain or "") and c.name == "sessionid" and not c.is_expired()
+                   for c in extract_cookies_from_browser(name, prof or None))
+    except Exception:
+        return False
+
+
+def _firefox_exe():
+    places = [shutil.which("firefox")] + [os.path.join(os.environ.get(v, ""), "Mozilla Firefox", "firefox.exe")
+                                          for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+    places.append("/Applications/Firefox.app/Contents/MacOS/firefox")
+    return next((p for p in places if p and os.path.isfile(p)), None)
+
+
+def sign_in_to_instagram() -> bool:
+    """Opens Instagram's sign-in page in Firefox and waits for the session to appear. True once signed in, so the
+    download can be tried again. False if it cannot help: already signed in, no Firefox, another browser or a
+    cookies file is configured, or nobody signed in within SIGN_IN_WAIT."""
+    global COOKIES_BROWSER, _sign_in_gave_up
+    browser = COOKIES_BROWSER or "firefox"
+    if COOKIES_FILE or browser.partition(":")[0].lower() != "firefox":
+        return False
+    with _sign_in_lock:
+        if instagram_signed_in(browser):
+            if COOKIES_BROWSER:
+                return False          # this session was already used and refused
+            COOKIES_BROWSER = browser
+            return True
+        exe = _firefox_exe()
+        if _sign_in_gave_up or not exe:
+            return False
+        profile = browser.partition(":")[2]
+        subprocess.Popen([exe, *(["-profile", profile] if profile else []), "https://www.instagram.com/accounts/login/"])
+        print(f"Instagram needs a sign-in for this post. Sign in in the Firefox tab that just opened; "
+              f"this run waits up to {SIGN_IN_WAIT // 60} minutes and then carries on by itself.")
+        end = time.time() + SIGN_IN_WAIT
+        while time.time() < end:
+            time.sleep(3)
+            if instagram_signed_in(browser):
+                COOKIES_BROWSER = browser
+                print("Signed in. Carrying on.")
+                return True
+        _sign_in_gave_up = True
+        return False
+
+
 def download_with_ytdlp(url: str, out_dir: Path):
     try:
         import yt_dlp
@@ -1355,7 +1424,25 @@ def download_with_ytdlp(url: str, out_dir: Path):
         "noprogress": True,
         "restrictfilenames": True,
     }
-    error = None
+    try:
+        return _download_attempts(url, ydl_opts)
+    except Exception as e:
+        if not login_hint(url, str(e)):
+            raise
+        if sign_in_to_instagram():
+            try:
+                return _download_attempts(url, ydl_opts)
+            except Exception as again:
+                e = again
+        hint = login_hint(url, str(e))
+        if not hint:
+            raise e
+        raise RuntimeError(hint) from e
+
+
+def _download_attempts(url: str, ydl_opts: dict):
+    import yt_dlp
+    error = signed_in_error = None
     for login in _login_attempts():
         try:
             with yt_dlp.YoutubeDL({**ydl_opts, "logger": _Quiet(), **login}) as ydl:
@@ -1368,7 +1455,9 @@ def download_with_ytdlp(url: str, out_dir: Path):
                 return path, info.get("title")
         except Exception as e:
             error = e
-    raise error
+            if login:
+                signed_in_error = e
+    raise signed_in_error or error  # the signed-in attempt says why; the anonymous one only says "log in"
 
 
 def build_source(cursor, source: str, tmp_dir: Path, models):

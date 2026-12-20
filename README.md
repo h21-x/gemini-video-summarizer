@@ -16,6 +16,7 @@ From source on macOS or Linux: `bash run.sh`
 - Picks the style and the note structure from what the video contains: trading, cooking, engineering, film and more. Optional web research adds sources.
 - Several API keys share the load: when one reaches its limit the next takes over, and slower models are skipped. A stopped run resumes where it left off.
 - Members-only and unlisted videos work too (browser login, download and upload).
+- Instagram posts that need a sign-in: sign in once in Firefox when the app opens the page, and the run carries on.
 
 Unzip, run, click **API keys...**, paste a link, click **Start Queue**. Details: [README_V2.txt](README_V2.txt).
 
