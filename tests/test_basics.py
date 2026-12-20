@@ -560,8 +560,8 @@ class InstagramSignIn(unittest.TestCase):
                 mock.patch.object(gvs, "COOKIES_FILE", None), mock.patch.object(gvs, "_sign_in_gave_up", False), \
                 mock.patch.object(gvs, "_firefox_exe", lambda: "firefox"), mock.patch.object(gvs.time, "sleep"), \
                 mock.patch.object(gvs, "instagram_signed_in", lambda b: next(states)), \
-                mock.patch.object(gvs.subprocess, "Popen") as opened:
-            return gvs.download_with_ytdlp(self.URL, Path(".")), opened
+                mock.patch.object(gvs, "subprocess") as launcher:
+            return gvs.download_with_ytdlp(self.URL, Path(".")), launcher.Popen
 
     def test_opens_sign_in_then_retries(self):
         result, opened = self.run_download([False, False, True])
